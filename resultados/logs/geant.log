@@ -1,0 +1,22 @@
+11:54:31 [geant] PL1 534x1585: Simplex próprio
+11:54:32 [geant] PL1: HiGHS
+11:54:32 [geant] PL1 alfa0=9.1966583333 (HiGHS 9.1966583333)
+11:54:32 [geant_rho0.5] referência (SUMT, LU esparsa do KKT, tol=1e-10)
+11:54:34 [geant_rho0.5] Phi_ref=11.316303769275 (convergiu, 2.6s)
+11:54:47 [geant_rho0.5] FW convergiu it=2687 erro=7.10e-05 t=1.29s
+11:54:48 [geant_rho0.5] SUMT convergiu it=51 erro=3.89e-09 t=0.050s
+11:54:48 [geant_rho0.5] PL2 K=8 1182x1728: Simplex próprio
+11:54:50 [geant_rho0.5] PL2 próprio it=1050 t=0.20s obj=9.648339036 | HiGHS 9.648339036
+11:54:50 [geant_rho0.7] referência (SUMT, LU esparsa do KKT, tol=1e-10)
+11:54:53 [geant_rho0.7] Phi_ref=20.003895385369 (convergiu, 2.8s)
+11:55:45 [geant_rho0.7] FW convergiu it=10940 erro=7.05e-05 t=5.23s
+11:55:46 [geant_rho0.7] SUMT convergiu it=53 erro=3.00e-09 t=0.055s
+11:55:46 [geant_rho0.7] PL2 K=8 1182x1728: Simplex próprio
+11:55:49 [geant_rho0.7] PL2 próprio it=1150 t=0.24s obj=17.172858424 | HiGHS 17.172858424
+11:55:49 [geant_rho0.9] referência (SUMT, LU esparsa do KKT, tol=1e-10)
+11:55:52 [geant_rho0.9] Phi_ref=45.822017959485 (convergiu, 2.7s)
+11:57:26 [geant_rho0.9] FW max_iter it=20000 erro=6.32e-04 t=9.44s
+11:57:27 [geant_rho0.9] SUMT convergiu it=54 erro=3.27e-09 t=0.057s
+11:57:27 [geant_rho0.9] PL2 K=8 1182x1728: Simplex próprio
+11:57:30 [geant_rho0.9] PL2 próprio it=1534 t=0.33s obj=40.328262149 | HiGHS 40.328262149
+11:57:31 [geant] concluído em 180s

@@ -1,0 +1,7 @@
+12:06:34 [geant_rho0.5] Ipopt com limites relaxados (padrão): obj=11.316282723750 it=23 x_min=-9.8e-09
+12:06:34 [geant_rho0.5] Ipopt 3.14.20 (MUMPS): optimal obj=11.316304704682 it=23 t=0.200s residuo=5.6e-17 x_min=1.6e-10
+12:06:36 [geant_rho0.7] Ipopt com limites relaxados (padrão): obj=20.003866959690 it=24 x_min=-9.9e-09
+12:06:36 [geant_rho0.7] Ipopt 3.14.20 (MUMPS): optimal obj=20.003896325434 it=24 t=0.206s residuo=5.6e-17 x_min=7.1e-11
+12:06:39 [geant_rho0.9] Ipopt com limites relaxados (padrão): obj=45.821929897211 it=29 x_min=-1.0e-08
+12:06:39 [geant_rho0.9] Ipopt 3.14.20 (MUMPS): optimal obj=45.822021692047 it=29 t=0.253s residuo=1.2e-16 x_min=3.6e-11
+12:06:39 [geant] Ipopt concluído em 8s

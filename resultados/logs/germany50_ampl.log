@@ -1,0 +1,19 @@
+14:10:24 [germany50] PL1 highs: solved obj=3.237499999999998 it=3276 t=0.06993179999999999
+14:10:26 [germany50] PL1 gurobi: solved obj=3.237499999999999 it=2393 t=0.0917741
+14:10:28 [germany50] PL1 cplex: solved obj=3.237499999999999 it=2383 t=0.1511018
+14:11:04 [germany50_rho0.5] PNL ipopt: solved obj=37.25018699800289 it=24 t=3.5640501 
+14:11:05 [germany50_rho0.5] PNL knitro: failure obj=252.13142913240537 it=None t=0.0103959 
+14:11:17 [germany50_rho0.5] PL2 highs: solved obj=30.25849895759411 it=9428 t=1.1861312
+14:11:21 [germany50_rho0.5] PL2 gurobi: solved obj=30.25849895759412 it=5806 t=0.3066595
+14:11:29 [germany50_rho0.5] PL2 cplex: solved obj=30.25849895759413 it=8565 t=0.7769671999999999
+14:12:10 [germany50_rho0.7] PNL ipopt: solved obj=64.22943093080092 it=27 t=3.999300699999999 
+14:12:11 [germany50_rho0.7] PNL knitro: failure obj=388.01931741492285 it=None t=0.0104836 
+14:12:24 [germany50_rho0.7] PL2 highs: solved obj=55.04067780758766 it=9636 t=1.2681699000000002
+14:12:28 [germany50_rho0.7] PL2 gurobi: solved obj=55.04067780758766 it=6947 t=0.371463
+14:12:38 [germany50_rho0.7] PL2 cplex: solved obj=55.0406778075877 it=9510 t=0.9563785999999999
+14:13:28 [germany50_rho0.9] PNL ipopt: solved obj=116.93798907087964 it=32 t=4.7234628999999995 
+14:13:28 [germany50_rho0.9] PNL knitro: failure obj=1060.4012723369683 it=None t=0.010458699999999998 
+14:13:44 [germany50_rho0.9] PL2 highs: solved obj=104.49811647378192 it=10837 t=1.5281730000000002
+14:13:50 [germany50_rho0.9] PL2 gurobi: solved obj=104.49811647378196 it=8013 t=0.5158567
+14:14:00 [germany50_rho0.9] PL2 cplex: solved obj=104.498116473782 it=8775 t=0.9221938999999999
+14:14:00 [germany50] AMPL concluído em 220s

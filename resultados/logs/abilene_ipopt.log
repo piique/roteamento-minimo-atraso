@@ -1,0 +1,7 @@
+12:06:32 [abilene_rho0.5] Ipopt com limites relaxados (padrão): obj=11.838239125462 it=17 x_min=-9.7e-09
+12:06:32 [abilene_rho0.5] Ipopt 3.14.20 (MUMPS): optimal obj=11.838247295161 it=17 t=0.040s residuo=6.4e-17 x_min=2.8e-10
+12:06:32 [abilene_rho0.7] Ipopt com limites relaxados (padrão): obj=22.596827181116 it=18 x_min=-9.7e-09
+12:06:32 [abilene_rho0.7] Ipopt 3.14.20 (MUMPS): optimal obj=22.596840775962 it=18 t=0.042s residuo=1.1e-16 x_min=2.7e-10
+12:06:33 [abilene_rho0.9] Ipopt com limites relaxados (padrão): obj=53.091828225141 it=23 x_min=-9.6e-09
+12:06:33 [abilene_rho0.9] Ipopt 3.14.20 (MUMPS): optimal obj=53.091876515133 it=23 t=0.051s residuo=1.1e-16 x_min=3.7e-10
+12:06:33 [abilene] Ipopt concluído em 2s

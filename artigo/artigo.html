@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Artigo: roteamento de mínimo atraso</title></head>
+<body style="max-width:900px;margin:2em auto;padding:0 1em;font-family:Georgia,serif;line-height:1.5;">
+<h1 style="text-align:center;">Roteamento de mínimo atraso em redes de comunicação por Programação Linear e Não Linear: Frank-Wolfe, SUMT e Simplex comparados em instâncias da SNDlib</h1>
+
+<p style="text-align:center;">Gabriel Batista de Almeida, Pedro Henrique Vilaça Valverde<br>
+Otimização de Sistemas, PUC Minas, 2026/2</p>
+
+<h2>Resumo</h2>
+
+<p>O roteamento de mínimo atraso em redes de comunicação é um problema clássico de fluxo multiproduto com função objetivo não linear. Este artigo o modela pela fórmula de Kleinrock, demonstra que o problema é convexo, de modo que todo ótimo local é global e os fluxos ótimos por arco são únicos, e o confronta com duas formulações lineares: a de mínima utilização máxima e uma aproximação por tangentes que fornece limites inferior e superior do ótimo. Implementamos dois algoritmos de Programação Não Linear, Frank-Wolfe e SUMT com barreira logarítmica e eliminação estruturada do sistema de Newton, e um de Programação Linear, o Simplex revisado em duas fases. Os três foram avaliados em três redes da SNDlib (Abilene, GÉANT e Germany50) sob três níveis de carga, com dez repetições, e comparados com o Ipopt, no modelo não linear, e com HiGHS, Gurobi e CPLEX, nos lineares, chamados pela linguagem AMPL. Cada solução não linear é acompanhada de um certificado de otimalidade calculado de forma independente. O SUMT foi o mais rápido e o mais preciso nas nove instâncias não lineares (0,03 a 0,45 s, erro relativo abaixo de 10⁻⁸), à frente do Ipopt (0,04 a 4,8 s). O Frank-Wolfe exibiu a taxa O(1/<em>k</em>) prevista, com número de iterações que cresce fortemente com a carga, e só foi competitivo em precisão baixa na rede maior. O Simplex próprio reproduziu os ótimos dos solvers com diferença de 10⁻¹⁵, mas foi de 6 a 60 vezes mais lento que o HiGHS (e até 96 vezes mais lento que o Gurobi, na rede maior) e dependeu de uma perturbação para vencer a degenerescência. A solução de mínima utilização máxima tem atraso de 64% a 360% acima do ótimo; com oito tangentes, a aproximação linear reduz essa perda para 1% a 6%. Discutimos as limitações de cada método e o papel dos certificados na verificação dos resultados.</p>
+
+<p><strong>Palavras-chave:</strong> roteamento; engenharia de tráfego; fluxo multiproduto; programação não linear; Frank-Wolfe; SUMT; Simplex.</p>
+
+<h2>1 Introdução</h2>
+
+<p>Em uma rede de comunicação, a escolha dos caminhos por onde o tráfego passa determina a ocupação dos enlaces e, com ela, o atraso que os pacotes sofrem nas filas. Decidir essa distribuição de modo ótimo é o problema central da engenharia de tráfego, e o modelo matemático usado para ele é o de fluxo multiproduto, em que várias demandas disputam a capacidade dos mesmos arcos. Uma revisão recente classifica as aplicações e os métodos de solução dessa classe de problemas e mostra que ela continua ativa (Salimifard; Bigharaz, 2022). O mesmo se vê na literatura de redes: os levantamentos mais novos tratam de engenharia de tráfego com <em>segment routing</em> (Wu; Cui, 2023), com aprendizado por reforço profundo (Xiao <em>et al.</em>, 2021) e com aprendizado de máquina em redes definidas por software (Amin <em>et al.</em>, 2021), tecnologias que mudam a forma de implantar as rotas, mas não o problema de otimização que define quais rotas são boas.</p>
+
+<p>O modelo clássico desse problema mede a qualidade de um roteamento pelo atraso médio dos pacotes, calculado com a fórmula de Kleinrock para redes de filas, e foi resolvido pela primeira vez pelo método de desvio de fluxo de Fratta, Gerla e Kleinrock (1973). A função de atraso cresce sem limite quando o fluxo de um arco se aproxima da capacidade, o que faz do modelo um problema de Programação Não Linear (PNL). Na prática operacional é comum trocá-lo por modelos de Programação Linear (PL): ou se minimiza a utilização do arco mais carregado, ou se substitui a função de atraso por uma aproximação linear por partes, como fazem Fortz e Thorup (2000). A troca tem um preço em qualidade da solução e um ganho em disponibilidade de solvers, e nenhum dos dois é óbvio de antemão.</p>
+
+<p>Este artigo estuda esse problema de ponta a ponta. As contribuições são:</p>
+<ol>
+<li>a modelagem do roteamento como PNL e como PL, em duas formulações lineares, com a análise formal de convexidade e de suas consequências para ótimos locais e globais (Seção 3);</li>
+<li>a implementação própria, em Python, de dois algoritmos de PNL, Frank-Wolfe e SUMT, e de um de PL, o Simplex revisado em duas fases (Seção 4);</li>
+<li>a comparação desses algoritmos entre si e com solvers estabelecidos (Ipopt para o modelo não linear; HiGHS, Gurobi e CPLEX para os lineares) em três redes da biblioteca SNDlib sob três níveis de carga, medindo número de iterações, tempo de CPU por iteração e precisão do ótimo (Seções 5 e 6);</li>
+<li>a discussão das limitações que apareceram na prática: a convergência sublinear do Frank-Wolfe, o mau condicionamento da barreira no SUMT e a degenerescência no Simplex (Seção 7).</li>
+</ol>
+
+<h2>2 Trabalhos relacionados</h2>
+
+<p><strong>Roteamento ótimo.</strong> Fratta, Gerla e Kleinrock (1973) formularam o roteamento de mínimo atraso como um problema de fluxo multiproduto convexo e propuseram o método de desvio de fluxo, que é o algoritmo de Frank e Wolfe (1956) aplicado a esse problema: a cada passo, todo o tráfego é desviado na direção dos caminhos mínimos calculados com as derivadas do atraso. Cantor e Gerla (1974) trataram o mesmo problema por programação matemática, com decomposição em fluxos extremos. Gallager (1977) deu as condições de otimalidade em termos dos atrasos marginais e um algoritmo distribuído, e Bertsekas, Gafni e Gallager (1984) propuseram algoritmos que usam as segundas derivadas do atraso para escalar o passo, antecipando a oposição entre métodos de primeira e de segunda ordem que este trabalho mede. Na linha linear, Fortz e Thorup (2000) avaliam roteamentos da Internet com uma função de custo convexa linear por partes e usam a solução do problema linear de fluxo multiproduto como referência de qualidade.</p>
+
+<p><strong>Frank-Wolfe.</strong> Os levantamentos de Bomze, Rinaldi e Zeffiro (2021) e de Pokutta (2024) reúnem a teoria moderna do método: ele dispensa projeções porque só resolve subproblemas lineares, mantém iterados esparsos e fornece de graça uma folga de dualidade, mas converge a uma taxa sublinear, da ordem de 1/<em>k</em>, por causa do ziguezague entre vértices. Mitradjieva e Lindberg (2013) estudam esse comportamento na atribuição de tráfego rodoviário, problema com a mesma estrutura do nosso, e propõem direções conjugadas para atenuá-lo.</p>
+
+<p><strong>SUMT e pontos interiores.</strong> A técnica de minimização irrestrita sequencial de Fiacco e McCormick (1964) troca as restrições de desigualdade por um termo de barreira e resolve uma sequência de problemas irrestritos; o mesmo artigo mostra que cada subproblema fornece um ponto dual viável e, portanto, um limite inferior. Wright (1998) analisa o mau condicionamento que surge quando o parâmetro de barreira tende a zero e o erro numérico que ele provoca. Gondzio (2012; 2025) revisa em dois momentos os métodos de pontos interiores, descendentes diretos do SUMT.</p>
+
+<p><strong>Simplex e solvers.</strong> Bland (1977) propôs a regra de menor índice, que garante terminação finita do Simplex mesmo com degenerescência, e Harris (1973) o teste da razão com tolerâncias usado nas implementações industriais. Huangfu e Hall (2018) descrevem o Simplex dual revisado do HiGHS, um dos solvers usados aqui como referência. Para o PNL, a referência é o Ipopt, método de pontos interiores primal-dual com filtro de Wächter e Biegler (2006). Os modelos são descritos na linguagem AMPL (Fourer; Gay; Kernighan, 1990) e também em Pyomo (Hart; Watson; Woodruff, 2011), e as instâncias vêm da SNDlib (Orlowski <em>et al.</em>, 2010).</p>
+
+<p>Os trabalhos acima estudam cada método em seu próprio contexto. O que este artigo acrescenta é uma comparação controlada: os algoritmos implementados e os solvers resolvem as mesmas instâncias, os métodos não lineares partem todos do mesmo ponto, as métricas são as mesmas e a precisão de cada solução é certificada por um limite inferior calculado de forma independente.</p>
+
+<h2>3 Modelagem matemática</h2>
+
+<h3>3.1 Rede, demandas e variáveis</h3>
+
+<p>A rede é um grafo direcionado <em>G</em> = (<em>N</em>, <em>A</em>) com <em>n</em> nós e <em>m</em> arcos. Cada arco <em>a</em> tem capacidade <em>c<sub>a</sub></em> &gt; 0. A demanda <em>d<sub>st</sub></em> ≥ 0 é a taxa de tráfego que entra no nó <em>s</em> com destino ao nó <em>t</em>, e <em>T</em> ⊆ <em>N</em> é o conjunto dos nós que são destino de alguma demanda. Fluxos, capacidades e demandas estão na mesma unidade.</p>
+
+<p>Usamos a formulação agregada por destino: a variável <em>x<sub>a</sub><sup>t</sup></em> ≥ 0 é o fluxo no arco <em>a</em> que se dirige ao destino <em>t</em>, somado sobre todas as origens. São |<em>T</em>|·<em>m</em> variáveis, em vez das |pares|·<em>m</em> da formulação por par origem-destino, sem perda de generalidade. O fluxo total no arco é</p>
+
+<p style="text-align:center;"><em>f<sub>a</sub></em> = ∑<sub><em>t</em>∈<em>T</em></sub> <em>x<sub>a</sub><sup>t</sup></em>, &nbsp;&nbsp; <em>a</em> ∈ <em>A</em>. &nbsp;&nbsp;&nbsp;(1)</p>
+
+<p>Para cada destino <em>t</em> e cada nó <em>v</em> ≠ <em>t</em>, o que sai de <em>v</em> menos o que entra em <em>v</em> é a demanda de <em>v</em> para <em>t</em>:</p>
+
+<p style="text-align:center;">∑<sub><em>a</em>∈δ⁺(<em>v</em>)</sub> <em>x<sub>a</sub><sup>t</sup></em> − ∑<sub><em>a</em>∈δ⁻(<em>v</em>)</sub> <em>x<sub>a</sub><sup>t</sup></em> = <em>d<sub>vt</sub></em>, &nbsp;&nbsp; <em>t</em> ∈ <em>T</em>, <em>v</em> ∈ <em>N</em> \ {<em>t</em>}, &nbsp;&nbsp;&nbsp;(2)</p>
+
+<p>em que δ⁺(<em>v</em>) e δ⁻(<em>v</em>) são os arcos que saem de <em>v</em> e que entram em <em>v</em>. A equação do próprio nó <em>t</em> é combinação linear das demais e fica de fora. Em forma matricial, (2) é <em>N<sub>t</sub> x<sup>t</sup></em> = <em>d<sup>t</sup></em>, com <em>N<sub>t</sub></em> a matriz de incidência nó-arco sem a linha de <em>t</em>. Chamamos de <em>X</em> o conjunto dos <em>x</em> ≥ 0 que satisfazem (2); é um poliedro.</p>
+
+<h3>3.2 Modelo não linear: atraso de Kleinrock</h3>
+
+<p>No modelo de Kleinrock cada arco é uma fila M/M/1 independente. Com fluxo <em>f<sub>a</sub></em> e capacidade <em>c<sub>a</sub></em>, o número médio de pacotes no arco, em espera ou em transmissão, é <em>f<sub>a</sub></em> / (<em>c<sub>a</sub></em> − <em>f<sub>a</sub></em>). Somando sobre os arcos tem-se o número médio de pacotes na rede e, pela fórmula de Little, o atraso médio por pacote é essa soma dividida pela taxa total de chegada, que é constante. Minimizar o atraso médio equivale, portanto, a resolver (Fratta; Gerla; Kleinrock, 1973):</p>
+
+<p style="text-align:center;"><strong>(PNL)</strong> &nbsp; minimizar &nbsp; Φ(<em>f</em>) = ∑<sub><em>a</em>∈<em>A</em></sub> <em>f<sub>a</sub></em> / (<em>c<sub>a</sub></em> − <em>f<sub>a</sub></em>) &nbsp;&nbsp;&nbsp;(3)</p>
+
+<p style="text-align:center;">sujeito a (1), (2), &nbsp; <em>x<sub>a</sub><sup>t</sup></em> ≥ 0, &nbsp; <em>f<sub>a</sub></em> &lt; <em>c<sub>a</sub></em>. &nbsp;&nbsp;&nbsp;(4)</p>
+
+<p>A função objetivo é adimensional e não muda se fluxos e capacidades forem multiplicados pela mesma constante, propriedade que usamos para normalizar os dados.</p>
+
+<h3>3.3 Convexidade e garantias de otimalidade</h3>
+
+<p><strong>Proposição 1.</strong> O problema (PNL) é convexo. Se ele é viável, então (i) tem solução ótima; (ii) todo mínimo local é global; (iii) o vetor ótimo de fluxos por arco <em>f</em>* é único.</p>
+
+<p><em>Demonstração.</em> Seja φ<sub><em>a</em></sub>(<em>f</em>) = <em>f</em> / (<em>c<sub>a</sub></em> − <em>f</em>) em [0, <em>c<sub>a</sub></em>). Derivando,</p>
+
+<p style="text-align:center;">φ<sub><em>a</em></sub>′(<em>f</em>) = <em>c<sub>a</sub></em> / (<em>c<sub>a</sub></em> − <em>f</em>)² &gt; 0, &nbsp;&nbsp; φ<sub><em>a</em></sub>″(<em>f</em>) = 2<em>c<sub>a</sub></em> / (<em>c<sub>a</sub></em> − <em>f</em>)³ &gt; 0. &nbsp;&nbsp;&nbsp;(5)</p>
+
+<p>Cada φ<sub><em>a</em></sub> é estritamente convexa e crescente. Φ é soma de funções estritamente convexas de variáveis distintas, logo é estritamente convexa em <em>f</em>, com Hessiana diagonal positiva. Como <em>f</em> depende linearmente de <em>x</em> por (1), a composição é convexa em <em>x</em>. O conjunto viável é a interseção do poliedro <em>X</em> com o conjunto convexo aberto { <em>x</em> : <em>f<sub>a</sub></em> &lt; <em>c<sub>a</sub></em> }, portanto convexo. Minimizar função convexa em conjunto convexo dá (ii) pelo argumento usual: se houvesse um ponto viável melhor que um mínimo local, o segmento entre os dois conteria pontos viáveis melhores arbitrariamente próximos do mínimo local.</p>
+
+<p>Para (i), tome um ponto viável com valor Φ⁰. Como 0 ≤ <em>x<sub>a</sub><sup>t</sup></em> ≤ <em>f<sub>a</sub></em> &lt; <em>c<sub>a</sub></em>, o conjunto viável é limitado. Como Φ tende a infinito quando algum <em>f<sub>a</sub></em> tende a <em>c<sub>a</sub></em>, o conjunto de nível { <em>x</em> viável : Φ ≤ Φ⁰ } fica afastado dessa fronteira; é fechado e limitado, e Φ é contínua nele. O teorema de Weierstrass garante o mínimo. Para (iii), se duas soluções ótimas tivessem fluxos por arco diferentes, o ponto médio seria viável e, pela convexidade estrita em <em>f</em>, teria valor estritamente menor, o que é absurdo. ∎</p>
+
+<p>Três observações completam o quadro.</p>
+
+<p><strong>O ótimo em <em>x</em> pode não ser único.</strong> A Hessiana de Φ em relação a <em>x</em> tem posto no máximo <em>m</em>, bem menor que o número |<em>T</em>|·<em>m</em> de variáveis: trocar tráfego entre dois destinos em dois caminhos paralelos mantém <em>f</em> e, portanto, Φ. Em geral há um conjunto convexo de decomposições ótimas com o mesmo <em>f</em>*. Isso não afeta o valor ótimo, mas, como se verá, afeta o condicionamento numérico do SUMT.</p>
+
+<p><strong>As condições de KKT são necessárias e suficientes.</strong> As restrições (2) são lineares, e a restrição <em>f<sub>a</sub></em> &lt; <em>c<sub>a</sub></em> nunca é ativa no ótimo. Com multiplicadores ν<sub><em>v</em></sub><sup><em>t</em></sup> para (2) e a convenção ν<sub><em>t</em></sub><sup><em>t</em></sup> = 0, as condições dizem que, para todo arco <em>a</em> = (<em>v</em>, <em>w</em>) e destino <em>t</em>,</p>
+
+<p style="text-align:center;">φ<sub><em>a</em></sub>′(<em>f<sub>a</sub></em>*) ≥ ν<sub><em>v</em></sub><sup><em>t</em></sup> − ν<sub><em>w</em></sub><sup><em>t</em></sup>, &nbsp; com igualdade se <em>x<sub>a</sub><sup>t</sup></em>* &gt; 0. &nbsp;&nbsp;&nbsp;(6)</p>
+
+<p>Ou seja, pode-se tomar ν<sub><em>v</em></sub><sup><em>t</em></sup> como a distância de <em>v</em> a <em>t</em> quando o comprimento de cada arco é a derivada φ<sub><em>a</em></sub>′(<em>f<sub>a</sub></em>*), e o tráfego só usa caminhos mínimos segundo esses comprimentos. É a caracterização de Gallager (1977) pelos atrasos marginais.</p>
+
+<p><strong>A precisão pode ser certificada.</strong> Pela convexidade, para qualquer <em>f</em> viável e qualquer <em>y</em> viável vale Φ(<em>y</em>) ≥ Φ(<em>f</em>) + ∇Φ(<em>f</em>)ᵀ(<em>y</em> − <em>f</em>). Minimizando o lado direito em <em>y</em> ∈ <em>X</em>, sem a restrição de capacidade (o que só afrouxa o limite e reduz a minimização a um problema de caminhos mínimos), obtém-se</p>
+
+<p style="text-align:center;">Φ(<em>f</em>) − Φ* ≤ <em>g</em>(<em>f</em>) = ∇Φ(<em>f</em>)ᵀ(<em>f</em> − <em>y</em>(<em>f</em>)), &nbsp;&nbsp;&nbsp;(7)</p>
+
+<p>em que <em>y</em>(<em>f</em>) envia cada demanda pelo caminho mínimo com comprimentos φ<sub><em>a</em></sub>′(<em>f<sub>a</sub></em>). A folga <em>g</em>(<em>f</em>) é calculável em qualquer ponto viável, venha de qual algoritmo vier, e é zero se e somente se vale (6). Ela é o nosso certificado de precisão.</p>
+
+<h3>3.4 Primeiro modelo linear: mínima utilização máxima (PL1)</h3>
+
+<p>O modelo linear mais usado em engenharia de tráfego minimiza a utilização do arco mais carregado:</p>
+
+<p style="text-align:center;"><strong>(PL1)</strong> &nbsp; minimizar α &nbsp; sujeito a (2), &nbsp; ∑<sub><em>t</em>∈<em>T</em></sub> <em>x<sub>a</sub><sup>t</sup></em> ≤ α <em>c<sub>a</sub></em> para todo <em>a</em>, &nbsp; <em>x</em> ≥ 0. &nbsp;&nbsp;&nbsp;(8)</p>
+
+<p>O conjunto viável de um PL é um poliedro, convexo por definição, e o objetivo é linear; todo ótimo local é global e existe solução ótima em um vértice, fato em que o Simplex se apoia. Neste trabalho o PL1 tem três papéis: (PNL) é viável se e somente se o valor ótimo α* de (PL1) é menor que 1; α* serve para calibrar a carga das instâncias (Seção 5.1); e a solução de (PL1) é o ponto de partida viável de que Frank-Wolfe e SUMT precisam. O PL1 controla apenas o arco mais carregado; a distribuição do tráfego nos demais arcos fica indeterminada e, como mostram os resultados, pode ser bem pior em atraso do que a ótima.</p>
+
+<h3>3.5 Segundo modelo linear: aproximação por tangentes (PL2)</h3>
+
+<p>O segundo modelo linear aproxima o próprio PNL. Como φ<sub><em>a</em></sub> é convexa, ela fica acima de todas as suas tangentes. Escolhidas <em>K</em> utilizações 0 = <em>u</em><sub>1</sub> &lt; … &lt; <em>u<sub>K</sub></em> = <em>ū</em> &lt; 1, a tangente no ponto <em>f</em> = <em>u<sub>j</sub> c<sub>a</sub></em> é a reta <em>f</em> / (<em>c<sub>a</sub></em>(1 − <em>u<sub>j</sub></em>)²) − <em>u<sub>j</sub></em>² / (1 − <em>u<sub>j</sub></em>)². Introduzindo uma variável <em>z<sub>a</sub></em> por arco para representar o custo:</p>
+
+<p style="text-align:center;"><strong>(PL2)</strong> &nbsp; minimizar ∑<sub><em>a</em>∈<em>A</em></sub> <em>z<sub>a</sub></em> &nbsp;&nbsp;&nbsp;(9)</p>
+
+<p style="text-align:center;">sujeito a (1), (2), &nbsp; <em>z<sub>a</sub></em> ≥ <em>f<sub>a</sub></em> / (<em>c<sub>a</sub></em>(1 − <em>u<sub>j</sub></em>)²) − <em>u<sub>j</sub></em>² / (1 − <em>u<sub>j</sub></em>)² &nbsp;(<em>j</em> = 1, …, <em>K</em>), &nbsp; <em>f<sub>a</sub></em> ≤ <em>ū c<sub>a</sub></em>, &nbsp; <em>x</em>, <em>z</em> ≥ 0. &nbsp;&nbsp;&nbsp;(10)</p>
+
+<p>Usamos <em>ū</em> = 0,99 e pontos de tangência com 1 − <em>u<sub>j</sub></em> em progressão geométrica, mais densos perto da capacidade, onde a curvatura é maior.</p>
+
+<p><strong>Proposição 2.</strong> Sejam <em>z</em>*<sub><em>K</em></sub> o valor ótimo de (PL2) e <em>x<sub>K</sub></em> uma solução ótima. Se o ótimo de (PNL) satisfaz <em>f<sub>a</sub></em>* ≤ <em>ū c<sub>a</sub></em> em todos os arcos, então <em>z</em>*<sub><em>K</em></sub> ≤ Φ* ≤ Φ(<em>f</em>(<em>x<sub>K</sub></em>)).</p>
+
+<p><em>Demonstração.</em> O ótimo de (PNL), com <em>z<sub>a</sub></em> = φ<sub><em>a</em></sub>(<em>f<sub>a</sub></em>*), satisfaz (10), porque φ<sub><em>a</em></sub> domina suas tangentes; logo é viável em (PL2) com custo Φ*, e o mínimo de (PL2) não pode ser maior. Por outro lado, <em>x<sub>K</sub></em> satisfaz (2) e <em>f<sub>a</sub></em> ≤ <em>ū c<sub>a</sub></em> &lt; <em>c<sub>a</sub></em>; é viável em (PNL) e seu valor verdadeiro não pode ser menor que Φ*. ∎</p>
+
+<p>O PL2 fornece, portanto, um limite inferior e um limite superior do ótimo não linear, e a distância entre eles mede o erro da aproximação. A hipótese da proposição foi verificada em todas as instâncias: a maior utilização no ótimo foi 0,901.</p>
+
+<h2>4 Algoritmos</h2>
+
+<p>O (PNL) tem objetivo convexo e restrições lineares. Essa é a classe de problemas para a qual o algoritmo de Frank-Wolfe foi criado, e também se presta ao SUMT, porque as desigualdades são simples (<em>x</em> ≥ 0). Os dois representam famílias opostas: Frank-Wolfe é de primeira ordem e resolve um problema linear por iteração; SUMT, com Newton nos subproblemas, é de segunda ordem e resolve um sistema linear por iteração. Para os modelos lineares usamos o Simplex. Os três foram implementados em Python com NumPy e SciPy.</p>
+
+<h3>4.1 Frank-Wolfe (desvio de fluxo)</h3>
+
+<p>A partir de um ponto viável <em>x</em><sup>0</sup>, a iteração <em>k</em> faz:</p>
+<ol>
+<li>calcula os comprimentos ℓ<sub><em>a</em></sub> = φ<sub><em>a</em></sub>′(<em>f<sub>a</sub><sup>k</sup></em>), que são o gradiente de Φ;</li>
+<li>resolve o subproblema linear de minimizar ∑ ℓ<sub><em>a</em></sub> <em>f<sub>a</sub></em>(<em>y</em>) com <em>y</em> ∈ <em>X</em>. Ele se decompõe por destino: calcula-se a árvore de caminhos mínimos até cada <em>t</em> (algoritmo de Dijkstra) e cada demanda é enviada inteira pelo seu caminho mínimo;</li>
+<li>calcula a folga <em>g<sub>k</sub></em> = ℓᵀ(<em>f<sup>k</sup></em> − <em>f</em>(<em>y<sup>k</sup></em>)) da equação (7) e para se <em>g<sub>k</sub></em> ≤ ε Φ(<em>f<sup>k</sup></em>);</li>
+<li>faz busca linear exata no segmento entre <em>x<sup>k</sup></em> e <em>y<sup>k</sup></em>, limitada ao trecho em que nenhum arco atinge a capacidade. A função de uma variável é convexa, e a raiz de sua derivada é encontrada por Newton com salvaguarda de bisseção;</li>
+<li>atualiza <em>x</em><sup><em>k</em>+1</sup> = <em>x<sup>k</sup></em> + λ<sub><em>k</em></sub>(<em>y<sup>k</sup></em> − <em>x<sup>k</sup></em>).</li>
+</ol>
+
+<p>Uma iteração custa |<em>T</em>| execuções de Dijkstra, O(|<em>T</em>|(<em>m</em> + <em>n</em> log <em>n</em>)), mais operações lineares em <em>m</em>; não há sistema linear a resolver. Todos os iterados são viáveis, e a folga <em>g<sub>k</sub></em> dá o critério de parada e um limite inferior sem custo adicional. A teoria garante Φ(<em>f<sup>k</sup></em>) − Φ* = O(1/<em>k</em>) quando a curvatura do objetivo é limitada no conjunto viável (Bomze; Rinaldi; Zeffiro, 2021; Pokutta, 2024). Aqui a curvatura é φ<sub><em>a</em></sub>″ = 2 / (<em>c<sub>a</sub></em>²(1 − <em>u<sub>a</sub></em>)³), com <em>u<sub>a</sub></em> a utilização do arco, e cresce mil vezes quando a utilização passa de 0 a 0,9. Espera-se, então, que a constante da taxa piore com a carga, e é o que os experimentos mostram. O cálculo dos caminhos mínimos usa a rotina compilada do SciPy; o restante do algoritmo é código próprio.</p>
+
+<h3>4.2 SUMT com barreira logarítmica</h3>
+
+<p>O SUMT troca a restrição <em>x</em> ≥ 0 por um termo de barreira no objetivo e resolve uma sequência de subproblemas sem essa restrição. O artigo original usa a barreira inversa (Fiacco; McCormick, 1964); adotamos a logarítmica, que segue o mesmo esquema:</p>
+
+<p style="text-align:center;"><em>B</em>(<em>x</em>; μ) = Φ(<em>f</em>(<em>x</em>)) − μ ∑<sub><em>t</em>,<em>a</em></sub> ln <em>x<sub>a</sub><sup>t</sup></em>. &nbsp;&nbsp;&nbsp;(11)</p>
+
+<p>A restrição <em>f<sub>a</sub></em> &lt; <em>c<sub>a</sub></em> não precisa de barreira, porque Φ já tende a infinito nessa fronteira. O parâmetro começa em μ<sub>0</sub> = Φ(<em>x</em><sup>0</sup>) / <em>n<sub>x</sub></em>, com <em>n<sub>x</sub></em> = |<em>T</em>|·<em>m</em> o número de variáveis, e é dividido por 10 a cada subproblema. Cada subproblema parte da solução do anterior.</p>
+
+<p><strong>Subproblemas.</strong> As igualdades (2) são lineares e permanecem como restrições. Cada subproblema é minimizado pelo método de Newton restrito ao subespaço afim definido por elas, o que equivale a um Newton irrestrito nas coordenadas do espaço nulo de <em>N<sub>t</sub></em>. O passo é amortecido por busca linear com a regra de Armijo e nunca percorre mais que 99,5% da distância até a fronteira. O subproblema termina quando λ²/2, em que λ é o decremento de Newton, cai abaixo de 10⁻³ μ <em>n<sub>x</sub></em>; essa quantidade estima quanto <em>B</em> ainda pode diminuir.</p>
+
+<p><strong>Critério de parada e limite inferior.</strong> No minimizador <em>x</em>(μ) de (11), as condições de estacionariedade dizem que <em>s</em> = μ / <em>x</em> &gt; 0 é a diferença entre os dois lados de (6), isto é, um ponto dual viável, e o valor dual correspondente é Φ(<em>x</em>(μ)) − ∑ <em>x s</em>. Daí</p>
+
+<p style="text-align:center;">Φ(<em>x</em>(μ)) − Φ* ≤ μ <em>n<sub>x</sub></em>. &nbsp;&nbsp;&nbsp;(12)</p>
+
+<p>O método para quando μ <em>n<sub>x</sub></em> ≤ ε Φ. Os multiplicadores das igualdades são potenciais nodais e fornecem um segundo limite inferior rigoroso, pelo dual Lagrangiano, que não depende de o subproblema ter sido resolvido exatamente.</p>
+
+<p><strong>Sistema de Newton.</strong> A Hessiana de <em>B</em> tem um bloco diagonal <em>D<sub>t</sub></em> = diag(μ / (<em>x<sup>t</sup></em>)²) por destino e um acoplamento <em>W</em> = diag(φ″(<em>f</em>)) comum a todos, porque todos os destinos compartilham os mesmos arcos. Explorando essa estrutura, a eliminação por destino produz |<em>T</em>| Laplacianos ponderados <em>L<sub>t</sub></em> = <em>N<sub>t</sub> D<sub>t</sub></em>⁻¹ <em>N<sub>t</sub></em>ᵀ, de ordem <em>n</em> − 1, e resta um único sistema denso, simétrico e definido positivo, de ordem <em>m</em>, nos fluxos agregados. O custo por iteração é O(|<em>T</em>|(<em>n</em>³ + <em>n</em>²<em>m</em> + <em>n m</em>²) + <em>m</em>³), em vez do custo de fatorar um sistema esparso genérico de ordem |<em>T</em>|(<em>m</em> + <em>n</em>).</p>
+
+<p><strong>Cuidado numérico.</strong> Quando μ fica pequeno, os elementos de <em>D<sub>t</sub></em>⁻¹ = <em>x</em>² / μ se espalham por mais de vinte ordens de grandeza: no último subproblema das instâncias mais carregadas, vão de 10⁻¹⁴, nas variáveis que tendem a zero, a 10⁹, nas que carregam fluxo. A eliminação subtrai números grandes para obter resultados de ordem 1 e perde dígitos. É o mau condicionamento da barreira analisado por Wright (1998). Usamos dois remédios: refinamento iterativo, em que o resíduo do sistema completo é calculado diretamente e a eliminação é reaplicada para corrigi-lo, e uma reprojeção da direção para que <em>N<sub>t</sub></em> Δ<em>x<sup>t</sup></em> = 0 valha na precisão da máquina, de modo que os iterados nunca perdem a viabilidade. Como referência, implementamos também o passo de Newton por fatoração LU esparsa do sistema KKT completo, com as variáveis escaladas por <em>x</em>; essa versão é precisa para μ muito menor, mas bem mais lenta (Seção 6.4).</p>
+
+<p><strong>Ponto inicial.</strong> O SUMT exige um ponto com <em>x</em> &gt; 0 e <em>f</em> &lt; <em>c</em>. Partimos da solução de (PL1) e somamos uma mesma constante positiva a todas as variáveis. Como todo enlace tem os dois sentidos, somar uma constante a todos os arcos equivale a somar circulações e preserva (2). A constante é metade da menor capacidade ociosa dividida por |<em>T</em>|.</p>
+
+<h3>4.3 Simplex revisado em duas fases</h3>
+
+<p>Os modelos lineares são postos na forma padrão com variáveis de folga e, nas linhas de igualdade, variáveis artificiais. A Fase 1 minimiza a soma das artificiais para obter uma base viável; a Fase 2 minimiza o objetivo original. A implementação é a do Simplex revisado:</p>
+<ul>
+<li><strong>base fatorada:</strong> a matriz básica é fatorada em LU esparsa a cada 64 pivôs e, entre duas fatorações, atualizada na forma produto da inversa. A fatoração é a única rotina numérica externa (SuperLU, pelo SciPy);</li>
+<li><strong>entrada na base:</strong> regra de Dantzig, o custo reduzido mais negativo;</li>
+<li><strong>saída da base:</strong> teste da razão de Harris (1973), em duas passagens, que entre as linhas quase empatadas escolhe a de maior pivô;</li>
+<li><strong>salvaguarda contra ciclagem:</strong> depois de max(500, número de linhas) pivôs seguidos sem progresso, o método passa à regra de menor índice de Bland (1977) até voltar a progredir;</li>
+<li><strong>perturbação:</strong> o lado direito de cada restrição recebe um acréscimo pequeno e distinto, <em>b<sub>i</sub></em> + δ(1 + frac(<em>i</em>·0,618…)), com δ = 10⁻⁶·max(1, max<sub><em>i</em></sub> |<em>b<sub>i</sub></em>|). A sequência é determinística, sem sorteios. A solução devolvida é a da base final com o lado direito original, e sua viabilidade é conferida.</li>
+</ul>
+
+<p>A perturbação foi acrescentada depois que a versão sem ela falhou nos problemas maiores; a Seção 6.2 quantifica o efeito.</p>
+
+<h3>4.4 Solvers de referência</h3>
+
+<p><strong>Modelos lineares.</strong> A referência principal é o HiGHS (Huangfu; Hall, 2018), na versão 1.12 embutida no SciPy, em seu Simplex dual, chamado no mesmo processo dos nossos algoritmos e sobre as mesmas matrizes. Além disso, os três modelos foram escritos em um único arquivo AMPL (Fourer; Gay; Kernighan, 1990), com os conjuntos de nós, arcos e destinos, as restrições (1) e (2) compartilhadas e uma declaração <code>problem</code> para cada modelo. Pelo AMPL, com licença acadêmica, rodamos o HiGHS 1.16, o Gurobi 14.0 e o CPLEX 22.2, com as opções padrão e uma única <em>thread</em>. Cada um dos quatro solvers resolve os doze problemas lineares.</p>
+
+<p><strong>Modelo não linear.</strong> A referência é o Ipopt 3.14.20 (Wächter; Biegler, 2006), método de pontos interiores primal-dual, com o solver linear MUMPS. Ele foi chamado por dois caminhos: pelo AMPL, a partir do mesmo arquivo de modelo, e diretamente, a partir de um arquivo <code>.nl</code> gerado pelo Pyomo (Hart; Watson; Woodruff, 2011) de um modelo idêntico. O segundo caminho pode ser reproduzido sem licença, e nele o tempo de CPU do solver é medido pelo sistema operacional; é o que entra nas tabelas de desempenho. A Seção 6.4 confronta os dois. O Knitro, solver comercial de PNL distribuído com o AMPL, não faz parte da licença acadêmica de que dispúnhamos e não foi usado. Os dois modelos incluem o limite <em>f<sub>a</sub></em> ≤ 0,999 <em>c<sub>a</sub></em>, que mantém o objetivo definido durante as iterações do solver e fica inativo em todas as soluções. Uma opção foi alterada em relação ao padrão. O Ipopt afrouxa em 10⁻⁸ os limites das variáveis (<code>bound_relax_factor</code>) e, com isso, devolve pontos com <em>x</em> ligeiramente negativo, cujo objetivo fica <em>abaixo</em> do ótimo verdadeiro (Seção 6.4). Para que a precisão fosse comparável, desligamos esse afrouxamento.</p>
+
+<h2>5 Metodologia experimental</h2>
+
+<h3>5.1 Instâncias</h3>
+
+<p>Usamos três redes da SNDlib (Orlowski <em>et al.</em>, 2010), biblioteca padrão de instâncias de projeto de redes: Abilene, o <em>backbone</em> acadêmico dos Estados Unidos, com matriz de tráfego medida; GÉANT, o <em>backbone</em> acadêmico europeu, também com tráfego medido; e Germany50, uma rede nacional alemã de 50 nós. A Tabela 1 resume os tamanhos. Cada enlace da biblioteca vira dois arcos direcionados com a capacidade total do enlace. A capacidade é a pré-instalada (Abilene) ou a do primeiro módulo listado (GÉANT e Germany50), e as demandas são tratadas como fluxos direcionados.</p>
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 1.</strong> Instâncias. α₀ é o valor ótimo de (PL1) com as demandas originais.</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">Nós</th>
+<th style="background:#eeeeee;">Arcos</th>
+<th style="background:#eeeeee;">Destinos</th>
+<th style="background:#eeeeee;">Pares com demanda</th>
+<th style="background:#eeeeee;">Variáveis do PNL</th>
+<th style="background:#eeeeee;">Restrições de igualdade</th>
+<th style="background:#eeeeee;">α₀ (dados originais)</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">12</td><td style="text-align:right;">30</td><td style="text-align:right;">12</td><td style="text-align:right;">132</td><td style="text-align:right;">360</td><td style="text-align:right;">132</td><td style="text-align:right;">60,4115</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">22</td><td style="text-align:right;">72</td><td style="text-align:right;">22</td><td style="text-align:right;">462</td><td style="text-align:right;">1.584</td><td style="text-align:right;">462</td><td style="text-align:right;">9,1967</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">50</td><td style="text-align:right;">176</td><td style="text-align:right;">49</td><td style="text-align:right;">662</td><td style="text-align:right;">8.624</td><td style="text-align:right;">2.401</td><td style="text-align:right;">3,2375</td></tr>
+</tbody></table>
+
+
+<p><strong>Calibração da carga.</strong> As matrizes de demanda da SNDlib foram dimensionadas para projeto de capacidade e excedem em muito as capacidades adotadas: a menor utilização máxima possível, α₀, vai de 3,2 a 60,4. Para obter instâncias viáveis e com carga controlada, multiplicamos todas as demandas por ρ / α₀, de modo que o valor ótimo de (PL1) passe a ser exatamente ρ. Com ρ ∈ {0,5; 0,7; 0,9} obtemos nove instâncias de (PNL), de carga moderada a rede próxima da saturação, e doze problemas lineares: (PL1) em cada rede e (PL2), com <em>K</em> = 8 tangentes, em cada rede e carga. Capacidades e demandas são divididas pela maior capacidade da rede, o que não altera Φ.</p>
+
+<h3>5.2 Protocolo</h3>
+
+<p><strong>Ponto inicial.</strong> Frank-Wolfe, SUMT e Ipopt partem do mesmo ponto: a solução de (PL1) obtida pelo nosso Simplex, deslocada para o interior como descrito na Seção 4.2. O tempo gasto para obter esse ponto não entra nas medidas dos métodos não lineares; ele aparece na Tabela 4, nas linhas de (PL1).</p>
+
+<p><strong>Critérios de parada.</strong> Frank-Wolfe para com folga relativa <em>g</em> / Φ ≤ 10⁻⁴ ou após 20.000 iterações. O SUMT para quando a cota (12) satisfaz μ <em>n<sub>x</sub></em> ≤ 10⁻⁸ Φ. O Simplex para quando nenhum custo reduzido é menor que −10⁻⁹. Os solvers usam as tolerâncias padrão (no Ipopt, 10⁻⁸ para o erro de otimalidade).</p>
+
+<p><strong>Valor de referência.</strong> Φ* é o menor valor objetivo entre os pontos viáveis encontrados por todos os métodos. Em todas as instâncias ele veio do SUMT com fatoração LU esparsa e tolerância 10⁻¹⁰, e a Seção 6.4 mostra que o Ipopt concorda com ele.</p>
+
+<p><strong>Métricas.</strong> Para cada execução registramos: o número de iterações até a parada; o tempo de CPU total e por iteração; o erro relativo do objetivo, (Φ − Φ*) / Φ*; e a folga certificada, (Φ − <em>LI</em>) / Φ, em que <em>LI</em> é um limite inferior rigoroso calculado no ponto final pela equação (7) ou, no SUMT, o melhor entre esse e o limite dual. A folga certificada não depende de Φ* e vale mesmo que a referência estivesse errada. Nos nossos algoritmos e no HiGHS chamado pelo SciPy, o tempo é o de CPU do processo, medido em torno da chamada; no HiGHS, depois de três chamadas de aquecimento descartadas, porque nas primeiras chamadas de um processo ele ainda cria suas <em>threads</em> auxiliares. No Ipopt é o tempo de CPU do processo do solver, medido pelo sistema operacional, e nos solvers do AMPL é o tempo de CPU informado pelo AMPL; ambos incluem a partida do solver e a leitura do problema, um custo fixo que pesa nas instâncias pequenas (cerca de 9 ms no HiGHS chamado pelo AMPL, a julgar pela diferença para o HiGHS do SciPy na Abilene).</p>
+
+<p><strong>Repetições.</strong> Todos os algoritmos implementados são determinísticos: não usam números aleatórios, e duas execuções produzem os mesmos iterados. A exigência de dez execuções para métodos com aleatoriedade não se aplica ao resultado, mas o tempo de CPU varia entre execuções. Por isso os tempos totais das Tabelas 2, 4 e 5 são média e desvio padrão amostral de dez execuções. As medidas auxiliares vêm de uma única execução: o histórico por iteração da Tabela 3 (o da primeira das dez), os testes complementares das Tabelas 6 e 9, a coluna de LU esparsa da Tabela 10 e a varredura da Tabela 11.</p>
+
+<p><strong>Ambiente.</strong> Processador AMD Ryzen 7 5800X3D, Linux, Python 3.12.10, NumPy 2.5.5 e SciPy 1.18.1, com uma <em>thread</em> por processo. Experimentos de redes diferentes rodaram ao mesmo tempo, em núcleos distintos de uma máquina de oito núcleos. O código, os dados, os resultados brutos de cada repetição e os scripts que geram as tabelas e figuras acompanham este texto (Apêndice A).</p>
+
+<h2>6 Resultados</h2>
+
+<h3>6.1 Modelo não linear: Frank-Wolfe, SUMT e Ipopt</h3>
+
+<p>A Tabela 2 traz, para as nove instâncias, as três métricas pedidas: iterações até a parada, tempo de CPU (total e por iteração) e precisão. O erro relativo é medido contra Φ*; a folga certificada é o limite superior do erro que cada ponto final garante por conta própria.</p>
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 2.</strong> Modelo não linear. Tempo de CPU: média ± desvio padrão de dez execuções.</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">ρ</th>
+<th style="background:#eeeeee;">Método</th>
+<th style="background:#eeeeee;">Iterações</th>
+<th style="background:#eeeeee;">Tempo de CPU (s)</th>
+<th style="background:#eeeeee;">CPU por iteração (ms)</th>
+<th style="background:#eeeeee;">Φ final</th>
+<th style="background:#eeeeee;">Erro relativo</th>
+<th style="background:#eeeeee;">Folga certificada</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td>Frank-Wolfe</td><td style="text-align:right;">5.180</td><td style="text-align:right;">1,70 ± 0,017</td><td style="text-align:right;">0,329</td><td style="text-align:right;">11,839033</td><td style="text-align:right;">6,6×10⁻⁵</td><td style="text-align:right;">1,0×10⁻⁴</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td>SUMT</td><td style="text-align:right;">69</td><td style="text-align:right;">0,028 ± 0,0003</td><td style="text-align:right;">0,407</td><td style="text-align:right;">11,838247</td><td style="text-align:right;">1,4×10⁻⁹</td><td style="text-align:right;">1,5×10⁻⁹</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td>Ipopt</td><td style="text-align:right;">17</td><td style="text-align:right;">0,040 ± 0,0014</td><td style="text-align:right;">2,358</td><td style="text-align:right;">11,838247</td><td style="text-align:right;">4,7×10⁻⁸</td><td style="text-align:right;">4,9×10⁻⁸</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td>Frank-Wolfe</td><td style="text-align:right;">18.188</td><td style="text-align:right;">5,92 ± 0,016</td><td style="text-align:right;">0,325</td><td style="text-align:right;">22,598385</td><td style="text-align:right;">6,8×10⁻⁵</td><td style="text-align:right;">1,0×10⁻⁴</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td>SUMT</td><td style="text-align:right;">73</td><td style="text-align:right;">0,033 ± 0,0011</td><td style="text-align:right;">0,457</td><td style="text-align:right;">22,596840</td><td style="text-align:right;">1,4×10⁻⁹</td><td style="text-align:right;">1,5×10⁻⁹</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td>Ipopt</td><td style="text-align:right;">18</td><td style="text-align:right;">0,042 ± 0,0006</td><td style="text-align:right;">2,318</td><td style="text-align:right;">22,596841</td><td style="text-align:right;">4,2×10⁻⁸</td><td style="text-align:right;">4,4×10⁻⁸</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td>Frank-Wolfe</td><td style="text-align:right;">20.000</td><td style="text-align:right;">6,44 ± 0,034</td><td style="text-align:right;">0,322</td><td style="text-align:right;">53,123971</td><td style="text-align:right;">6,0×10⁻⁴</td><td style="text-align:right;">9,3×10⁻⁴</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td>SUMT</td><td style="text-align:right;">76</td><td style="text-align:right;">0,037 ± 0,0002</td><td style="text-align:right;">0,483</td><td style="text-align:right;">53,091868</td><td style="text-align:right;">1,8×10⁻⁹</td><td style="text-align:right;">1,9×10⁻⁹</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td>Ipopt</td><td style="text-align:right;">23</td><td style="text-align:right;">0,051 ± 0,0014</td><td style="text-align:right;">2,199</td><td style="text-align:right;">53,091877</td><td style="text-align:right;">1,6×10⁻⁷</td><td style="text-align:right;">1,7×10⁻⁷</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td>Frank-Wolfe</td><td style="text-align:right;">2.687</td><td style="text-align:right;">1,29 ± 0,031</td><td style="text-align:right;">0,479</td><td style="text-align:right;">11,317107</td><td style="text-align:right;">7,1×10⁻⁵</td><td style="text-align:right;">9,4×10⁻⁵</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td>SUMT</td><td style="text-align:right;">51</td><td style="text-align:right;">0,050 ± 0,0011</td><td style="text-align:right;">0,987</td><td style="text-align:right;">11,316304</td><td style="text-align:right;">3,9×10⁻⁹</td><td style="text-align:right;">4,1×10⁻⁹</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td>Ipopt</td><td style="text-align:right;">23</td><td style="text-align:right;">0,200 ± 0,0038</td><td style="text-align:right;">8,686</td><td style="text-align:right;">11,316305</td><td style="text-align:right;">8,3×10⁻⁸</td><td style="text-align:right;">8,7×10⁻⁸</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td>Frank-Wolfe</td><td style="text-align:right;">10.940</td><td style="text-align:right;">5,23 ± 0,069</td><td style="text-align:right;">0,478</td><td style="text-align:right;">20,005306</td><td style="text-align:right;">7,1×10⁻⁵</td><td style="text-align:right;">9,7×10⁻⁵</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td>SUMT</td><td style="text-align:right;">53</td><td style="text-align:right;">0,055 ± 0,0009</td><td style="text-align:right;">1,033</td><td style="text-align:right;">20,003895</td><td style="text-align:right;">3,0×10⁻⁹</td><td style="text-align:right;">3,1×10⁻⁹</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td>Ipopt</td><td style="text-align:right;">24</td><td style="text-align:right;">0,206 ± 0,0020</td><td style="text-align:right;">8,588</td><td style="text-align:right;">20,003896</td><td style="text-align:right;">4,7×10⁻⁸</td><td style="text-align:right;">4,9×10⁻⁸</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td>Frank-Wolfe</td><td style="text-align:right;">20.000</td><td style="text-align:right;">9,44 ± 0,123</td><td style="text-align:right;">0,472</td><td style="text-align:right;">45,850986</td><td style="text-align:right;">6,3×10⁻⁴</td><td style="text-align:right;">1,0×10⁻³</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td>SUMT</td><td style="text-align:right;">54</td><td style="text-align:right;">0,057 ± 0,0002</td><td style="text-align:right;">1,060</td><td style="text-align:right;">45,822018</td><td style="text-align:right;">3,3×10⁻⁹</td><td style="text-align:right;">3,6×10⁻⁹</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td>Ipopt</td><td style="text-align:right;">29</td><td style="text-align:right;">0,253 ± 0,0073</td><td style="text-align:right;">8,721</td><td style="text-align:right;">45,822022</td><td style="text-align:right;">8,1×10⁻⁸</td><td style="text-align:right;">8,5×10⁻⁸</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td>Frank-Wolfe</td><td style="text-align:right;">782</td><td style="text-align:right;">0,750 ± 0,017</td><td style="text-align:right;">0,959</td><td style="text-align:right;">37,252488</td><td style="text-align:right;">6,2×10⁻⁵</td><td style="text-align:right;">9,6×10⁻⁵</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td>SUMT</td><td style="text-align:right;">42</td><td style="text-align:right;">0,394 ± 0,0029</td><td style="text-align:right;">9,382</td><td style="text-align:right;">37,250169</td><td style="text-align:right;">5,8×10⁻⁹</td><td style="text-align:right;">5,9×10⁻⁹</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td>Ipopt</td><td style="text-align:right;">24</td><td style="text-align:right;">3,70 ± 0,011</td><td style="text-align:right;">154,298</td><td style="text-align:right;">37,250187</td><td style="text-align:right;">5,0×10⁻⁷</td><td style="text-align:right;">5,1×10⁻⁷</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td>Frank-Wolfe</td><td style="text-align:right;">1.649</td><td style="text-align:right;">1,59 ± 0,0090</td><td style="text-align:right;">0,964</td><td style="text-align:right;">64,233461</td><td style="text-align:right;">6,3×10⁻⁵</td><td style="text-align:right;">9,9×10⁻⁵</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td>SUMT</td><td style="text-align:right;">48</td><td style="text-align:right;">0,448 ± 0,0021</td><td style="text-align:right;">9,330</td><td style="text-align:right;">64,229413</td><td style="text-align:right;">5,1×10⁻⁹</td><td style="text-align:right;">5,3×10⁻⁹</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td>Ipopt</td><td style="text-align:right;">27</td><td style="text-align:right;">4,14 ± 0,015</td><td style="text-align:right;">153,206</td><td style="text-align:right;">64,229431</td><td style="text-align:right;">2,9×10⁻⁷</td><td style="text-align:right;">2,9×10⁻⁷</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td>Frank-Wolfe</td><td style="text-align:right;">3.967</td><td style="text-align:right;">3,83 ± 0,035</td><td style="text-align:right;">0,966</td><td style="text-align:right;">116,945774</td><td style="text-align:right;">6,7×10⁻⁵</td><td style="text-align:right;">1,0×10⁻⁴</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td>SUMT</td><td style="text-align:right;">45</td><td style="text-align:right;">0,443 ± 0,0044</td><td style="text-align:right;">9,851</td><td style="text-align:right;">116,937917</td><td style="text-align:right;">7,3×10⁻⁹</td><td style="text-align:right;">7,7×10⁻⁹</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td>Ipopt</td><td style="text-align:right;">32</td><td style="text-align:right;">4,84 ± 0,024</td><td style="text-align:right;">151,228</td><td style="text-align:right;">116,937989</td><td style="text-align:right;">6,2×10⁻⁷</td><td style="text-align:right;">6,4×10⁻⁷</td></tr>
+</tbody></table>
+
+
+<p><strong>Iterações.</strong> Os três métodos diferem por ordens de grandeza. O Frank-Wolfe precisou de 782 a 18.188 iterações para chegar à folga de 10⁻⁴ e, em duas instâncias com carga 0,9 (Abilene e GÉANT), esgotou as 20.000 iterações com folga ainda em 10⁻³. O SUMT usou de 42 a 76 iterações de Newton, somadas sobre seus dez subproblemas, e o Ipopt, de 17 a 32. No SUMT e no Ipopt a contagem varia menos de duas vezes entre todas as instâncias; no Frank-Wolfe ela cresce fortemente com a carga, efeito que a Tabela 3 isola.</p>
+
+<p><strong>Tempo por iteração.</strong> A ordem se inverte. A iteração do Frank-Wolfe custa 0,33 ms na Abilene e 0,96 ms na Germany50: a rede tem 24 vezes mais variáveis e a iteração fica três vezes mais cara. A do SUMT passa de 0,4 a 0,5 ms para 9,3 a 9,9 ms, cerca de 20 vezes mais, e a do Ipopt, de 2,3 ms para 153 ms, cerca de 65 vezes mais. É o custo de resolver um sistema linear a cada passo, contra o de calcular caminhos mínimos.</p>
+
+<p><strong>Tempo total e precisão.</strong> O SUMT foi o mais rápido nas nove instâncias e também o mais preciso: de 0,03 s (Abilene) a 0,45 s (Germany50), com erro entre 1,4×10⁻⁹ e 7,3×10⁻⁹. O Ipopt gastou de 1,3 a 1,4 vez o tempo do SUMT na Abilene, cerca de 4 vezes na GÉANT e de 9 a 11 vezes na Germany50, com erro entre 4×10⁻⁸ e 6×10⁻⁷, compatível com sua tolerância padrão. Na Abilene a diferença entre os dois, de 9 a 14 ms, é da ordem do custo fixo de partida do processo do Ipopt, e ali eles devem ser considerados equivalentes. O Frank-Wolfe levou de 0,75 s a 9,4 s para entregar erro entre 6×10⁻⁵ e 6×10⁻⁴: em relação ao SUMT, de 26 a 177 vezes mais tempo nas duas redes menores e de 2 a 9 vezes mais na Germany50, para uma solução com quatro a cinco casas decimais a menos. O desvio padrão dos tempos ficou abaixo de 4% da média nas 27 linhas da tabela. Em todas as linhas a folga certificada é maior que o erro medido, como deve ser, e fica próxima dele (de 1,02 a 1,6 vez).</p>
+
+<p style="text-align:center;"><img src="../resultados/figuras/fig1_convergencia.png" alt="<strong>Figura 1.</strong> Erro relativo do objetivo em função das iterações (acima) e do tempo de CPU (abaixo), com carga ρ = 0,7. Escalas logarítmicas. O ponto marca a parada de cada método." style="max-width:100%;"></p>
+<p style="text-align:center;font-size:0.9em;"><strong>Figura 1.</strong> Erro relativo do objetivo em função das iterações (acima) e do tempo de CPU (abaixo), com carga ρ = 0,7. Escalas logarítmicas. O ponto marca a parada de cada método.</p>
+
+<p>A Figura 1 mostra a razão. Em escala log-log, o erro do Frank-Wolfe cai em linha reta de inclinação próxima de −1 (entre −1,00 e −1,12 nas três redes, por ajuste de mínimos quadrados para <em>k</em> ≥ 100), a taxa O(1/<em>k</em>) prevista pela teoria. O do SUMT cai em degraus, um por subproblema, e cada degrau divide o erro por dez com um punhado de iterações de Newton. Os dois métodos saem do mesmo ponto e, no gráfico por tempo, se cruzam cedo nas redes pequenas e mais tarde na Germany50.</p>
+
+<p>A Tabela 3 quantifica esse cruzamento: para cada precisão ε, o esforço até a primeira iteração a partir da qual o erro relativo permanece abaixo de ε.</p>
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 3.</strong> Iterações e tempo de CPU até o erro relativo ficar definitivamente abaixo de ε (histórico de uma execução). Um traço indica que o método parou antes de chegar a essa precisão (o Frank-Wolfe para com folga 10⁻⁴ ou em 20.000 iterações).</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">ρ</th>
+<th style="background:#eeeeee;">Método</th>
+<th style="background:#eeeeee;">ε = 1×10⁻²</th>
+<th style="background:#eeeeee;">ε = 1×10⁻³</th>
+<th style="background:#eeeeee;">ε = 1×10⁻⁴</th>
+<th style="background:#eeeeee;">ε = 1×10⁻⁶</th>
+<th style="background:#eeeeee;">ε = 1×10⁻⁸</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td>Frank-Wolfe</td><td style="text-align:right;">29 it / 0,0098 s</td><td style="text-align:right;">336 it / 0,110 s</td><td style="text-align:right;">3.438 it / 1,12 s</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td>SUMT</td><td style="text-align:right;">22 it / 0,0083 s</td><td style="text-align:right;">28 it / 0,011 s</td><td style="text-align:right;">34 it / 0,014 s</td><td style="text-align:right;">48 it / 0,020 s</td><td style="text-align:right;">63 it / 0,026 s</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td>Frank-Wolfe</td><td style="text-align:right;">127 it / 0,041 s</td><td style="text-align:right;">1.243 it / 0,402 s</td><td style="text-align:right;">12.437 it / 4,03 s</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td>SUMT</td><td style="text-align:right;">25 it / 0,0099 s</td><td style="text-align:right;">31 it / 0,013 s</td><td style="text-align:right;">38 it / 0,016 s</td><td style="text-align:right;">52 it / 0,022 s</td><td style="text-align:right;">67 it / 0,030 s</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td>Frank-Wolfe</td><td style="text-align:right;">1.312 it / 0,423 s</td><td style="text-align:right;">12.107 it / 3,97 s</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td>SUMT</td><td style="text-align:right;">27 it / 0,012 s</td><td style="text-align:right;">35 it / 0,016 s</td><td style="text-align:right;">42 it / 0,019 s</td><td style="text-align:right;">55 it / 0,026 s</td><td style="text-align:right;">69 it / 0,033 s</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td>Frank-Wolfe</td><td style="text-align:right;">29 it / 0,014 s</td><td style="text-align:right;">197 it / 0,092 s</td><td style="text-align:right;">1.908 it / 0,883 s</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td>SUMT</td><td style="text-align:right;">18 it / 0,017 s</td><td style="text-align:right;">22 it / 0,021 s</td><td style="text-align:right;">25 it / 0,024 s</td><td style="text-align:right;">34 it / 0,034 s</td><td style="text-align:right;">46 it / 0,046 s</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td>Frank-Wolfe</td><td style="text-align:right;">110 it / 0,057 s</td><td style="text-align:right;">800 it / 0,393 s</td><td style="text-align:right;">7.722 it / 3,69 s</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td>SUMT</td><td style="text-align:right;">17 it / 0,016 s</td><td style="text-align:right;">22 it / 0,021 s</td><td style="text-align:right;">27 it / 0,027 s</td><td style="text-align:right;">38 it / 0,038 s</td><td style="text-align:right;">48 it / 0,048 s</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td>Frank-Wolfe</td><td style="text-align:right;">2.211 it / 1,04 s</td><td style="text-align:right;">13.081 it / 6,29 s</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td>SUMT</td><td style="text-align:right;">18 it / 0,018 s</td><td style="text-align:right;">23 it / 0,024 s</td><td style="text-align:right;">28 it / 0,029 s</td><td style="text-align:right;">37 it / 0,039 s</td><td style="text-align:right;">48 it / 0,051 s</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td>Frank-Wolfe</td><td style="text-align:right;">19 it / 0,020 s</td><td style="text-align:right;">60 it / 0,062 s</td><td style="text-align:right;">488 it / 0,485 s</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td>SUMT</td><td style="text-align:right;">17 it / 0,150 s</td><td style="text-align:right;">20 it / 0,180 s</td><td style="text-align:right;">23 it / 0,211 s</td><td style="text-align:right;">32 it / 0,296 s</td><td style="text-align:right;">40 it / 0,372 s</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td>Frank-Wolfe</td><td style="text-align:right;">50 it / 0,049 s</td><td style="text-align:right;">147 it / 0,141 s</td><td style="text-align:right;">1.056 it / 1,03 s</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td>SUMT</td><td style="text-align:right;">21 it / 0,182 s</td><td style="text-align:right;">25 it / 0,221 s</td><td style="text-align:right;">29 it / 0,259 s</td><td style="text-align:right;">40 it / 0,361 s</td><td style="text-align:right;">45 it / 0,417 s</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td>Frank-Wolfe</td><td style="text-align:right;">261 it / 0,251 s</td><td style="text-align:right;">595 it / 0,571 s</td><td style="text-align:right;">2.837 it / 2,73 s</td><td style="text-align:right;">–</td><td style="text-align:right;">–</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td>SUMT</td><td style="text-align:right;">23 it / 0,208 s</td><td style="text-align:right;">27 it / 0,247 s</td><td style="text-align:right;">31 it / 0,289 s</td><td style="text-align:right;">37 it / 0,355 s</td><td style="text-align:right;">43 it / 0,419 s</td></tr>
+</tbody></table>
+
+
+<p>Para 1% de erro os dois métodos custam quase o mesmo nas redes pequenas com carga baixa, e o Frank-Wolfe é o mais rápido na Germany50 com cargas 0,5 e 0,7 (0,020 s contra 0,150 s, e 0,049 s contra 0,182 s). Essa vantagem ainda existe em 0,1% e desaparece em 0,01%. De 10⁻³ para 10⁻⁴, a casa decimal adicional custou ao Frank-Wolfe cerca de dez vezes mais iterações nas redes pequenas e de cinco a oito vezes mais na Germany50; ao SUMT, de três a sete iterações a mais. O efeito da carga também fica nítido: para ε = 10⁻³ na Abilene, o Frank-Wolfe vai de 336 iterações (ρ = 0,5) a 12.107 (ρ = 0,9), enquanto o SUMT vai de 28 a 35.</p>
+
+<h3>6.2 Modelos lineares: Simplex próprio e solvers</h3>
+
+<p>Os doze problemas lineares foram resolvidos pelo nosso Simplex e pelo HiGHS no mesmo processo (Tabela 4); a Tabela 5 traz os três solvers chamados pelo AMPL. Ao todo são 60 resoluções, e em todas o valor ótimo coincide com o do HiGHS do SciPy com diferença relativa de no máximo 1,8×10⁻¹⁵, a precisão da aritmética. A solução do nosso Simplex satisfaz as restrições com resíduo máximo de 4×10⁻¹⁴ (detalhes por problema no arquivo <code>simplex_detalhes</code> dos resultados).</p>
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 4.</strong> Modelos lineares: Simplex próprio e HiGHS 1.12 (SciPy). Tempo de CPU: média ± desvio padrão de dez execuções. PL2 com <em>K</em> = 8.</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">ρ</th>
+<th style="background:#eeeeee;">Problema<br>linhas × colunas</th>
+<th style="background:#eeeeee;">Simplex próprio: iterações</th>
+<th style="background:#eeeeee;">das quais na Fase 1</th>
+<th style="background:#eeeeee;">tempo de CPU (s)</th>
+<th style="background:#eeeeee;">ms por iteração</th>
+<th style="background:#eeeeee;">HiGHS (SciPy): iterações</th>
+<th style="background:#eeeeee;">tempo de CPU (s)</th>
+<th style="background:#eeeeee;">ms por iteração</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">–</td><td>PL1<br>162 × 361</td><td style="text-align:right;">238</td><td style="text-align:right;">222</td><td style="text-align:right;">0,029<br>± 0,0006</td><td style="text-align:right;">0,123</td><td style="text-align:right;">172</td><td style="text-align:right;">0,0026<br>± &lt;0,0001</td><td style="text-align:right;">0,015</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td>PL2<br>432 × 420</td><td style="text-align:right;">311</td><td style="text-align:right;">280</td><td style="text-align:right;">0,042<br>± 0,0001</td><td style="text-align:right;">0,135</td><td style="text-align:right;">262</td><td style="text-align:right;">0,0042<br>± &lt;0,0001</td><td style="text-align:right;">0,016</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td>PL2<br>432 × 420</td><td style="text-align:right;">363</td><td style="text-align:right;">326</td><td style="text-align:right;">0,050<br>± 0,0003</td><td style="text-align:right;">0,138</td><td style="text-align:right;">278</td><td style="text-align:right;">0,0047<br>± &lt;0,0001</td><td style="text-align:right;">0,017</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td>PL2<br>432 × 420</td><td style="text-align:right;">373</td><td style="text-align:right;">344</td><td style="text-align:right;">0,051<br>± 0,0001</td><td style="text-align:right;">0,138</td><td style="text-align:right;">265</td><td style="text-align:right;">0,0044<br>± &lt;0,0001</td><td style="text-align:right;">0,017</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">–</td><td>PL1<br>534 × 1.585</td><td style="text-align:right;">583</td><td style="text-align:right;">475</td><td style="text-align:right;">0,085<br>± 0,0018</td><td style="text-align:right;">0,147</td><td style="text-align:right;">946</td><td style="text-align:right;">0,0084<br>± 0,0002</td><td style="text-align:right;">0,009</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td>PL2<br>1.182 × 1.728</td><td style="text-align:right;">1.050</td><td style="text-align:right;">846</td><td style="text-align:right;">0,201<br>± 0,0054</td><td style="text-align:right;">0,191</td><td style="text-align:right;">1.392</td><td style="text-align:right;">0,032<br>± 0,0001</td><td style="text-align:right;">0,023</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td>PL2<br>1.182 × 1.728</td><td style="text-align:right;">1.150</td><td style="text-align:right;">975</td><td style="text-align:right;">0,240<br>± 0,0099</td><td style="text-align:right;">0,209</td><td style="text-align:right;">1.238</td><td style="text-align:right;">0,023<br>± 0,0003</td><td style="text-align:right;">0,019</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td>PL2<br>1.182 × 1.728</td><td style="text-align:right;">1.534</td><td style="text-align:right;">1.367</td><td style="text-align:right;">0,329<br>± 0,0062</td><td style="text-align:right;">0,215</td><td style="text-align:right;">1.358</td><td style="text-align:right;">0,032<br>± 0,0003</td><td style="text-align:right;">0,024</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">–</td><td>PL1<br>2.577 × 8.625</td><td style="text-align:right;">5.752</td><td style="text-align:right;">2.850</td><td style="text-align:right;">3,20<br>± 0,038</td><td style="text-align:right;">0,556</td><td style="text-align:right;">3.303</td><td style="text-align:right;">0,053<br>± 0,0006</td><td style="text-align:right;">0,016</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td>PL2<br>4.161 × 8.976</td><td style="text-align:right;">20.640</td><td style="text-align:right;">14.952</td><td style="text-align:right;">11,0<br>± 0,069</td><td style="text-align:right;">0,535</td><td style="text-align:right;">8.855</td><td style="text-align:right;">1,22<br>± 0,015</td><td style="text-align:right;">0,138</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td>PL2<br>4.161 × 8.976</td><td style="text-align:right;">43.416</td><td style="text-align:right;">37.000</td><td style="text-align:right;">25,0<br>± 0,284</td><td style="text-align:right;">0,575</td><td style="text-align:right;">9.598</td><td style="text-align:right;">1,38<br>± 0,0042</td><td style="text-align:right;">0,144</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td>PL2<br>4.161 × 8.976</td><td style="text-align:right;">85.049</td><td style="text-align:right;">72.731</td><td style="text-align:right;">49,6<br>± 0,045</td><td style="text-align:right;">0,583</td><td style="text-align:right;">9.515</td><td style="text-align:right;">1,35<br>± 0,0026</td><td style="text-align:right;">0,142</td></tr>
+</tbody></table>
+
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 5.</strong> Modelos lineares nos solvers chamados pelo AMPL: iterações e tempo de CPU (média ± desvio padrão de dez execuções). PL2 com <em>K</em> = 8.</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">ρ</th>
+<th style="background:#eeeeee;">Problema</th>
+<th style="background:#eeeeee;">HiGHS 1.16 (AMPL)</th>
+<th style="background:#eeeeee;">Gurobi 14.0 (AMPL)</th>
+<th style="background:#eeeeee;">CPLEX 22.2 (AMPL)</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">–</td><td>PL1</td><td style="text-align:right;">177 it / 0,012 ± 0,0008 s</td><td style="text-align:right;">114 it / 0,015 ± 0,0005 s</td><td style="text-align:right;">89 it / 0,013 ± 0,0004 s</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td>PL2</td><td style="text-align:right;">262 it / 0,013 ± 0,0005 s</td><td style="text-align:right;">231 it / 0,017 ± 0,0005 s</td><td style="text-align:right;">230 it / 0,015 ± 0,0004 s</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td>PL2</td><td style="text-align:right;">272 it / 0,014 ± 0,0005 s</td><td style="text-align:right;">295 it / 0,017 ± 0,0005 s</td><td style="text-align:right;">241 it / 0,016 ± 0,0006 s</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td>PL2</td><td style="text-align:right;">287 it / 0,014 ± 0,0006 s</td><td style="text-align:right;">280 it / 0,017 ± 0,0005 s</td><td style="text-align:right;">228 it / 0,015 ± 0,0005 s</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">–</td><td>PL1</td><td style="text-align:right;">958 it / 0,019 ± 0,0007 s</td><td style="text-align:right;">644 it / 0,021 ± 0,0006 s</td><td style="text-align:right;">457 it / 0,018 ± 0,0003 s</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td>PL2</td><td style="text-align:right;">1.381 it / 0,036 ± 0,0007 s</td><td style="text-align:right;">1.391 it / 0,039 ± 0,0010 s</td><td style="text-align:right;">1.098 it / 0,034 ± 0,0008 s</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td>PL2</td><td style="text-align:right;">1.372 it / 0,042 ± 0,0009 s</td><td style="text-align:right;">1.362 it / 0,038 ± 0,0007 s</td><td style="text-align:right;">1.128 it / 0,036 ± 0,0008 s</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td>PL2</td><td style="text-align:right;">1.479 it / 0,044 ± 0,0014 s</td><td style="text-align:right;">1.412 it / 0,041 ± 0,0008 s</td><td style="text-align:right;">1.080 it / 0,035 ± 0,0006 s</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">–</td><td>PL1</td><td style="text-align:right;">3.276 it / 0,070 ± 0,0015 s</td><td style="text-align:right;">2.393 it / 0,092 ± 0,0014 s</td><td style="text-align:right;">2.383 it / 0,151 ± 0,0018 s</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td>PL2</td><td style="text-align:right;">9.428 it / 1,19 ± 0,013 s</td><td style="text-align:right;">5.806 it / 0,307 ± 0,0056 s</td><td style="text-align:right;">8.565 it / 0,777 ± 0,0081 s</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td>PL2</td><td style="text-align:right;">9.636 it / 1,27 ± 0,0094 s</td><td style="text-align:right;">6.947 it / 0,371 ± 0,0041 s</td><td style="text-align:right;">9.510 it / 0,956 ± 0,0097 s</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td>PL2</td><td style="text-align:right;">10.837 it / 1,53 ± 0,0062 s</td><td style="text-align:right;">8.013 it / 0,516 ± 0,0057 s</td><td style="text-align:right;">8.775 it / 0,922 ± 0,0083 s</td></tr>
+</tbody></table>
+
+
+<p>Na Abilene e na GÉANT o nosso Simplex faz um número de iterações comparável ao dos solvers, entre 0,6 e 1,4 vez o do HiGHS, e é de seis a doze vezes mais lento, o que reflete o custo por iteração: 0,12 a 0,22 ms, contra 0,01 a 0,02 ms. Na Germany50 a diferença aumenta. O número de iterações do HiGHS em (PL2) fica perto de 9 mil nas três cargas; o do nosso Simplex dobra a cada nível de carga, de 20.640 para 43.416 e 85.049, e o tempo chega a 49,6 s contra 1,35 s. Entre 50% e 93% das nossas iterações são gastas na Fase 1, só para encontrar uma base viável. Pelo AMPL (Tabela 5), HiGHS, Gurobi e CPLEX resolvem os problemas da Abilene em 12 a 17 ms e os da GÉANT em 18 a 44 ms, com contagens de iterações da mesma ordem. Nessas redes, boa parte do tempo é o custo fixo de iniciar o solver e ler o problema: o HiGHS embutido no SciPy, que não paga esse custo, leva de 3 a 5 ms na Abilene, contra 12 a 14 ms do HiGHS chamado pelo AMPL. Na Germany50 esse custo deixa de pesar e os solvers se separam. Em (PL2), o Gurobi leva de 0,31 a 0,52 s, com 5,8 a 8,0 mil iterações; o CPLEX, de 0,78 a 0,96 s, com 8,6 a 9,5 mil; e o HiGHS, de 1,19 a 1,53 s, com 9,4 a 10,8 mil. Nos quatro problemas dessa rede, o nosso Simplex é de 35 a 96 vezes mais lento que o Gurobi, de 14 a 54 vezes mais lento que o CPLEX e de 9 a 46 vezes mais lento que o HiGHS do AMPL.</p>
+
+<p><strong>Efeito da perturbação.</strong> A Tabela 6 compara o nosso Simplex com e sem a perturbação do lado direito. Nas redes pequenas ela é indiferente. Na Germany50, sem ela, 72% dos pivôs de (PL1) são degenerados, isto é, trocam a base sem mover a solução, e em (PL2) o método não sai do vértice inicial: 100.000 pivôs, todos degenerados, sem atingir o ótimo. A diferença entre as redes acompanha os dados: na Germany50 apenas 662 dos 2.401 pares nó-destino têm demanda, de modo que 72% das equações de conservação têm lado direito nulo e a base inicial já é altamente degenerada; na Abilene e na GÉANT todos os pares têm demanda.</p>
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 6.</strong> Simplex próprio com e sem perturbação do lado direito. Limite de 100.000 iterações na versão sem perturbação. Tempos de uma única execução.</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">ρ</th>
+<th style="background:#eeeeee;">Problema</th>
+<th style="background:#eeeeee;">Com perturbação: iterações</th>
+<th style="background:#eeeeee;">pivôs degenerados</th>
+<th style="background:#eeeeee;">tempo (s)</th>
+<th style="background:#eeeeee;">Sem perturbação: situação</th>
+<th style="background:#eeeeee;">iterações</th>
+<th style="background:#eeeeee;">pivôs degenerados</th>
+<th style="background:#eeeeee;">tempo (s)</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">–</td><td>PL1</td><td style="text-align:right;">238</td><td style="text-align:right;">0</td><td style="text-align:right;">0,032</td><td>ótimo</td><td style="text-align:right;">238</td><td style="text-align:right;">2</td><td style="text-align:right;">0,031</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td>PL2</td><td style="text-align:right;">311</td><td style="text-align:right;">0</td><td style="text-align:right;">0,043</td><td>ótimo</td><td style="text-align:right;">318</td><td style="text-align:right;">69</td><td style="text-align:right;">0,044</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td>PL2</td><td style="text-align:right;">363</td><td style="text-align:right;">0</td><td style="text-align:right;">0,051</td><td>ótimo</td><td style="text-align:right;">363</td><td style="text-align:right;">67</td><td style="text-align:right;">0,052</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td>PL2</td><td style="text-align:right;">373</td><td style="text-align:right;">0</td><td style="text-align:right;">0,053</td><td>ótimo</td><td style="text-align:right;">373</td><td style="text-align:right;">67</td><td style="text-align:right;">0,052</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">–</td><td>PL1</td><td style="text-align:right;">583</td><td style="text-align:right;">0</td><td style="text-align:right;">0,084</td><td>ótimo</td><td style="text-align:right;">583</td><td style="text-align:right;">2</td><td style="text-align:right;">0,084</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td>PL2</td><td style="text-align:right;">1.050</td><td style="text-align:right;">0</td><td style="text-align:right;">0,200</td><td>ótimo</td><td style="text-align:right;">1.023</td><td style="text-align:right;">157</td><td style="text-align:right;">0,192</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td>PL2</td><td style="text-align:right;">1.150</td><td style="text-align:right;">0</td><td style="text-align:right;">0,225</td><td>ótimo</td><td style="text-align:right;">1.212</td><td style="text-align:right;">174</td><td style="text-align:right;">0,244</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td>PL2</td><td style="text-align:right;">1.534</td><td style="text-align:right;">0</td><td style="text-align:right;">0,322</td><td>ótimo</td><td style="text-align:right;">1.555</td><td style="text-align:right;">176</td><td style="text-align:right;">0,344</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">–</td><td>PL1</td><td style="text-align:right;">5.752</td><td style="text-align:right;">0</td><td style="text-align:right;">3,18</td><td>ótimo</td><td style="text-align:right;">7.773</td><td style="text-align:right;">5.573</td><td style="text-align:right;">5,08</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td>PL2</td><td style="text-align:right;">20.640</td><td style="text-align:right;">1</td><td style="text-align:right;">11,1</td><td>limite de iterações</td><td style="text-align:right;">100.000</td><td style="text-align:right;">100.000</td><td style="text-align:right;">74,3</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td>PL2</td><td style="text-align:right;">43.416</td><td style="text-align:right;">1</td><td style="text-align:right;">25,3</td><td>limite de iterações</td><td style="text-align:right;">100.000</td><td style="text-align:right;">100.000</td><td style="text-align:right;">73,6</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td>PL2</td><td style="text-align:right;">85.049</td><td style="text-align:right;">5</td><td style="text-align:right;">50,7</td><td>limite de iterações</td><td style="text-align:right;">100.000</td><td style="text-align:right;">100.000</td><td style="text-align:right;">73,6</td></tr>
+</tbody></table>
+
+
+<h3>6.3 Quanto se perde ao linearizar</h3>
+
+<p>A Tabela 7 avalia as soluções dos modelos lineares pela função de atraso verdadeira.</p>
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 7.</strong> Modelos lineares avaliados pelo atraso de Kleinrock. Excesso: (Φ(solução) − Φ*) / Φ*. Folga do limite inferior: (Φ* − <em>z</em>*) / Φ*. PL2 com <em>K</em> = 8, soluções do Simplex próprio.</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">ρ</th>
+<th style="background:#eeeeee;">Φ* (PNL)</th>
+<th style="background:#eeeeee;">Util. máx. no ótimo</th>
+<th style="background:#eeeeee;">Excesso de Φ na solução de PL1</th>
+<th style="background:#eeeeee;">Folga do limite inferior de PL2</th>
+<th style="background:#eeeeee;">Excesso de Φ na solução de PL2</th>
+<th style="background:#eeeeee;">Util. máx. em PL2</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td style="text-align:right;">11,838247</td><td style="text-align:right;">0,5307</td><td style="text-align:right;">63,6%</td><td style="text-align:right;">15,2%</td><td style="text-align:right;">2,6%</td><td style="text-align:right;">0,5871</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td style="text-align:right;">22,596840</td><td style="text-align:right;">0,7117</td><td style="text-align:right;">83,5%</td><td style="text-align:right;">8,8%</td><td style="text-align:right;">1,6%</td><td style="text-align:right;">0,7023</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td style="text-align:right;">53,091868</td><td style="text-align:right;">0,9001</td><td style="text-align:right;">156,8%</td><td style="text-align:right;">7,8%</td><td style="text-align:right;">1,3%</td><td style="text-align:right;">0,9052</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td style="text-align:right;">11,316304</td><td style="text-align:right;">0,5270</td><td style="text-align:right;">63,9%</td><td style="text-align:right;">14,7%</td><td style="text-align:right;">4,2%</td><td style="text-align:right;">0,6465</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td style="text-align:right;">20,003895</td><td style="text-align:right;">0,7077</td><td style="text-align:right;">91,7%</td><td style="text-align:right;">14,2%</td><td style="text-align:right;">6,0%</td><td style="text-align:right;">0,8069</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td style="text-align:right;">45,822018</td><td style="text-align:right;">0,9004</td><td style="text-align:right;">162,6%</td><td style="text-align:right;">12,0%</td><td style="text-align:right;">1,7%</td><td style="text-align:right;">0,9052</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td style="text-align:right;">37,250168</td><td style="text-align:right;">0,5502</td><td style="text-align:right;">110,3%</td><td style="text-align:right;">18,8%</td><td style="text-align:right;">3,3%</td><td style="text-align:right;">0,6030</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td style="text-align:right;">64,229412</td><td style="text-align:right;">0,7088</td><td style="text-align:right;">158,5%</td><td style="text-align:right;">14,3%</td><td style="text-align:right;">3,8%</td><td style="text-align:right;">0,7189</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td style="text-align:right;">116,937917</td><td style="text-align:right;">0,9009</td><td style="text-align:right;">360,5%</td><td style="text-align:right;">10,6%</td><td style="text-align:right;">4,2%</td><td style="text-align:right;">0,9052</td></tr>
+</tbody></table>
+
+
+<p>A solução de (PL1) tem a menor utilização máxima possível, mas atraso de 64% a 360% acima do ótimo, e a distância cresce com a carga e com o tamanho da rede. A Figura 2 mostra por quê: o (PL1) só enxerga o arco mais carregado e deixa muitos outros no mesmo teto (12 dos 30 arcos da Abilene, 11 dos 72 da GÉANT e 47 dos 176 da Germany50 ficam com utilização 0,9), enquanto no ótimo do (PNL) apenas dois ou três arcos ficam a menos de 0,05 desse valor. O (PL2) com oito tangentes já reproduz bem o perfil ótimo: sua solução fica de 1,3% a 6,0% acima de Φ*, e seu valor ótimo é um limite inferior de 8% a 19% abaixo. Os patamares da curva do (PL2) na figura, em utilizações como 0,32 e 0,65, são as quinas da função linear por partes, os pontos em que duas tangentes consecutivas se cruzam.</p>
+
+<p style="text-align:center;"><img src="../resultados/figuras/fig2_utilizacao.png" alt="<strong>Figura 2.</strong> Utilização dos arcos, ordenados do mais ao menos utilizado, nas soluções de cada modelo com carga ρ = 0,9." style="max-width:100%;"></p>
+<p style="text-align:center;font-size:0.9em;"><strong>Figura 2.</strong> Utilização dos arcos, ordenados do mais ao menos utilizado, nas soluções de cada modelo com carga ρ = 0,9.</p>
+
+<p>A qualidade da aproximação é controlada por <em>K</em> (Figura 3 e Apêndice B). Cada duplicação de <em>K</em> divide a folga do limite inferior por cerca de quatro (mediana 3,7; extremos 1,6 e 5,8), como se espera de uma aproximação por tangentes, cujo erro cai com o quadrado do número de pontos; com 32 tangentes ela fica entre 0,4% e 1,6%, e o excesso da solução, entre 0,05% e 0,32%. O preço é o tamanho do problema, que ganha uma restrição por arco para cada tangente. Um detalhe: o (PL2) tem várias soluções ótimas, e solvers diferentes devolvem vértices diferentes, com o mesmo valor linear e atrasos verdadeiros ligeiramente distintos (na Abilene com ρ = 0,5 e <em>K</em> = 8, excesso de 2,6% na solução do nosso Simplex e de 3,0% na do HiGHS).</p>
+
+<p style="text-align:center;"><img src="../resultados/figuras/fig3_pl2_tangentes.png" alt="<strong>Figura 3.</strong> Erro da aproximação linear por partes em função do número de tangentes <em>K</em>, com carga ρ = 0,7. Escalas logarítmicas." style="max-width:100%;"></p>
+<p style="text-align:center;font-size:0.9em;"><strong>Figura 3.</strong> Erro da aproximação linear por partes em função do número de tangentes <em>K</em>, com carga ρ = 0,7. Escalas logarítmicas.</p>
+
+<h3>6.4 Verificação cruzada e limites numéricos</h3>
+
+<p>A Tabela 8 confronta os valores de referência com métodos independentes. A referência (SUMT com LU esparsa, tolerância 10⁻¹⁰) tem folga certificada entre 1×10⁻¹¹ e 8×10⁻¹¹. O SUMT estruturado e o Ipopt ficam acima dela pelas margens esperadas para suas tolerâncias. Os dois caminhos de chamada do Ipopt concordam: pelo AMPL ele faz o mesmo número de iterações e devolve o mesmo valor que na chamada direta (a maior diferença entre os dois objetivos é de 3×10⁻¹⁶ em termos relativos), e o tempo informado pelo AMPL fica entre 96% e 101% do medido pelo sistema operacional. Com as opções de fábrica, porém, o Ipopt devolve um valor <em>menor</em> que o ótimo, entre 6×10⁻⁷ e 3×10⁻⁶ em termos relativos. Não é uma solução melhor: o ponto tem variáveis de até −10⁻⁸, fora do conjunto viável, por causa do afrouxamento de limites que o solver aplica por padrão. A diferença é pequena, mas tem o sinal errado: sem um limite inferior independente, pareceria que o Ipopt encontrou uma solução melhor que a dos outros métodos.</p>
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 8.</strong> Valores de referência e diferenças relativas de cada método em relação a eles. O Ipopt aparece três vezes: chamado diretamente e pelo AMPL, ambos sem afrouxamento de limites, e com os limites relaxados de fábrica. A última coluna é a menor variável no ponto devolvido nesse último caso.</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">ρ</th>
+<th style="background:#eeeeee;">Φ* de referência</th>
+<th style="background:#eeeeee;">Folga certificada da referência</th>
+<th style="background:#eeeeee;">SUMT − Φ*</th>
+<th style="background:#eeeeee;">Ipopt, chamada direta − Φ*</th>
+<th style="background:#eeeeee;">Ipopt pelo AMPL − Φ*</th>
+<th style="background:#eeeeee;">Ipopt com limites relaxados − Φ*</th>
+<th style="background:#eeeeee;">menor x devolvido</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td style="text-align:right;">11,8382467440</td><td style="text-align:right;">1,5×10⁻¹¹</td><td style="text-align:right;">1,4×10⁻⁹</td><td style="text-align:right;">4,7×10⁻⁸</td><td style="text-align:right;">4,7×10⁻⁸</td><td style="text-align:right;">−6,4×10⁻⁷</td><td style="text-align:right;">−9,7×10⁻⁹</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td style="text-align:right;">22,5968398274</td><td style="text-align:right;">1,4×10⁻¹¹</td><td style="text-align:right;">1,4×10⁻⁹</td><td style="text-align:right;">4,2×10⁻⁸</td><td style="text-align:right;">4,2×10⁻⁸</td><td style="text-align:right;">−5,6×10⁻⁷</td><td style="text-align:right;">−9,7×10⁻⁹</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td style="text-align:right;">53,0918682164</td><td style="text-align:right;">1,9×10⁻¹¹</td><td style="text-align:right;">1,8×10⁻⁹</td><td style="text-align:right;">1,6×10⁻⁷</td><td style="text-align:right;">1,6×10⁻⁷</td><td style="text-align:right;">−7,5×10⁻⁷</td><td style="text-align:right;">−9,6×10⁻⁹</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td style="text-align:right;">11,3163037693</td><td style="text-align:right;">4,1×10⁻¹¹</td><td style="text-align:right;">3,9×10⁻⁹</td><td style="text-align:right;">8,3×10⁻⁸</td><td style="text-align:right;">8,3×10⁻⁸</td><td style="text-align:right;">−1,9×10⁻⁶</td><td style="text-align:right;">−9,8×10⁻⁹</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td style="text-align:right;">20,0038953854</td><td style="text-align:right;">3,1×10⁻¹¹</td><td style="text-align:right;">3,0×10⁻⁹</td><td style="text-align:right;">4,7×10⁻⁸</td><td style="text-align:right;">4,7×10⁻⁸</td><td style="text-align:right;">−1,4×10⁻⁶</td><td style="text-align:right;">−9,9×10⁻⁹</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td style="text-align:right;">45,8220179595</td><td style="text-align:right;">3,4×10⁻¹¹</td><td style="text-align:right;">3,3×10⁻⁹</td><td style="text-align:right;">8,1×10⁻⁸</td><td style="text-align:right;">8,1×10⁻⁸</td><td style="text-align:right;">−1,9×10⁻⁶</td><td style="text-align:right;">−1,0×10⁻⁸</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td style="text-align:right;">37,2501682904</td><td style="text-align:right;">6,1×10⁻¹¹</td><td style="text-align:right;">5,8×10⁻⁹</td><td style="text-align:right;">5,0×10⁻⁷</td><td style="text-align:right;">5,0×10⁻⁷</td><td style="text-align:right;">−2,9×10⁻⁶</td><td style="text-align:right;">−9,5×10⁻⁹</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td style="text-align:right;">64,2294124092</td><td style="text-align:right;">5,2×10⁻¹¹</td><td style="text-align:right;">5,1×10⁻⁹</td><td style="text-align:right;">2,9×10⁻⁷</td><td style="text-align:right;">2,9×10⁻⁷</td><td style="text-align:right;">−2,4×10⁻⁶</td><td style="text-align:right;">−9,8×10⁻⁹</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td style="text-align:right;">116,9379166137</td><td style="text-align:right;">7,8×10⁻¹¹</td><td style="text-align:right;">7,3×10⁻⁹</td><td style="text-align:right;">6,2×10⁻⁷</td><td style="text-align:right;">6,2×10⁻⁷</td><td style="text-align:right;">−2,2×10⁻⁶</td><td style="text-align:right;">−9,9×10⁻⁹</td></tr>
+</tbody></table>
+
+
+<p>As Tabelas 9 e 10 medem o compromisso entre as duas formas de resolver o sistema de Newton no SUMT. A eliminação estruturada acompanha a cota teórica até a tolerância 10⁻⁹ em todas as instâncias. Em 10⁻¹⁰ ela falha na GÉANT e na Germany50 com carga 0,9: o subproblema deixa de convergir (a busca linear não encontra decréscimo ou o limite de 60 iterações internas é atingido), o método acusa o limite numérico e a folga que se consegue certificar fica entre 8×10⁻⁸ e 6×10⁻⁷, pior que a obtida com tolerância 10⁻⁹. A fatoração LU do sistema completo não tem esse problema, mas cada iteração custa de 6 a 7 vezes mais na Abilene, 40 vezes mais na GÉANT e de 210 a 260 vezes mais na Germany50, onde o cálculo de cada valor de referência levou cerca de dois minutos.</p>
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 9.</strong> SUMT com eliminação estruturada: folga certificada obtida e iterações, para cada tolerância pedida.</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">ρ</th>
+<th style="background:#eeeeee;">tol = 1×10⁻⁶</th>
+<th style="background:#eeeeee;">tol = 1×10⁻⁷</th>
+<th style="background:#eeeeee;">tol = 1×10⁻⁸</th>
+<th style="background:#eeeeee;">tol = 1×10⁻⁹</th>
+<th style="background:#eeeeee;">tol = 1×10⁻¹⁰</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td style="text-align:right;">1,5×10⁻⁷ em 54 it</td><td style="text-align:right;">1,5×10⁻⁸ em 62 it</td><td style="text-align:right;">1,5×10⁻⁹ em 69 it</td><td style="text-align:right;">1,5×10⁻¹⁰ em 77 it</td><td style="text-align:right;">2,0×10⁻¹¹ em 85 it</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td style="text-align:right;">1,4×10⁻⁷ em 58 it</td><td style="text-align:right;">1,4×10⁻⁸ em 66 it</td><td style="text-align:right;">1,5×10⁻⁹ em 73 it</td><td style="text-align:right;">2,0×10⁻¹⁰ em 81 it</td><td style="text-align:right;">2,0×10⁻¹¹ em 90 it</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td style="text-align:right;">1,9×10⁻⁷ em 61 it</td><td style="text-align:right;">1,9×10⁻⁸ em 68 it</td><td style="text-align:right;">1,9×10⁻⁹ em 76 it</td><td style="text-align:right;">2,6×10⁻¹⁰ em 83 it</td><td style="text-align:right;">2,6×10⁻¹¹ em 109 it</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td style="text-align:right;">4,1×10⁻⁷ em 39 it</td><td style="text-align:right;">4,1×10⁻⁸ em 45 it</td><td style="text-align:right;">4,1×10⁻⁹ em 51 it</td><td style="text-align:right;">5,5×10⁻¹⁰ em 58 it</td><td style="text-align:right;">5,5×10⁻¹¹ em 65 it</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td style="text-align:right;">3,1×10⁻⁷ em 42 it</td><td style="text-align:right;">3,0×10⁻⁸ em 47 it</td><td style="text-align:right;">3,1×10⁻⁹ em 53 it</td><td style="text-align:right;">4,2×10⁻¹⁰ em 61 it</td><td style="text-align:right;">4,2×10⁻¹¹ em 68 it</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td style="text-align:right;">3,4×10⁻⁷ em 41 it</td><td style="text-align:right;">3,6×10⁻⁸ em 47 it</td><td style="text-align:right;">3,6×10⁻⁹ em 54 it</td><td style="text-align:right;">4,7×10⁻¹⁰ em 63 it</td><td style="text-align:right;">6,4×10⁻⁷ em 86 it (limite numérico)</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td style="text-align:right;">5,9×10⁻⁷ em 36 it</td><td style="text-align:right;">5,8×10⁻⁸ em 39 it</td><td style="text-align:right;">5,9×10⁻⁹ em 42 it</td><td style="text-align:right;">6,3×10⁻¹⁰ em 47 it</td><td style="text-align:right;">6,4×10⁻¹¹ em 50 it</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td style="text-align:right;">5,1×10⁻⁷ em 42 it</td><td style="text-align:right;">5,2×10⁻⁸ em 44 it</td><td style="text-align:right;">5,3×10⁻⁹ em 48 it</td><td style="text-align:right;">5,5×10⁻¹⁰ em 50 it</td><td style="text-align:right;">5,7×10⁻¹¹ em 63 it</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td style="text-align:right;">7,6×10⁻⁷ em 39 it</td><td style="text-align:right;">7,9×10⁻⁸ em 42 it</td><td style="text-align:right;">7,7×10⁻⁹ em 45 it</td><td style="text-align:right;">8,6×10⁻¹⁰ em 49 it</td><td style="text-align:right;">8,3×10⁻⁸ em 53 it (limite numérico)</td></tr>
+</tbody></table>
+
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 10.</strong> Custo por iteração de Newton no SUMT: eliminação estruturada (tolerância 10⁻⁸, média de dez execuções) e LU esparsa do sistema KKT (tolerância 10⁻¹⁰, uma execução).</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">ρ</th>
+<th style="background:#eeeeee;">Estruturada: iterações</th>
+<th style="background:#eeeeee;">ms por iteração</th>
+<th style="background:#eeeeee;">LU esparsa: iterações</th>
+<th style="background:#eeeeee;">ms por iteração</th>
+<th style="background:#eeeeee;">Razão de custo por iteração</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td style="text-align:right;">69</td><td style="text-align:right;">0,41</td><td style="text-align:right;">84</td><td style="text-align:right;">3,1</td><td style="text-align:right;">7×</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td style="text-align:right;">73</td><td style="text-align:right;">0,46</td><td style="text-align:right;">88</td><td style="text-align:right;">3,0</td><td style="text-align:right;">7×</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td style="text-align:right;">76</td><td style="text-align:right;">0,48</td><td style="text-align:right;">91</td><td style="text-align:right;">3,0</td><td style="text-align:right;">6×</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td style="text-align:right;">51</td><td style="text-align:right;">0,99</td><td style="text-align:right;">65</td><td style="text-align:right;">40,3</td><td style="text-align:right;">41×</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td style="text-align:right;">53</td><td style="text-align:right;">1,03</td><td style="text-align:right;">68</td><td style="text-align:right;">40,4</td><td style="text-align:right;">39×</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td style="text-align:right;">54</td><td style="text-align:right;">1,06</td><td style="text-align:right;">67</td><td style="text-align:right;">41,0</td><td style="text-align:right;">39×</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td style="text-align:right;">42</td><td style="text-align:right;">9,38</td><td style="text-align:right;">49</td><td style="text-align:right;">2438,3</td><td style="text-align:right;">260×</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td style="text-align:right;">48</td><td style="text-align:right;">9,33</td><td style="text-align:right;">55</td><td style="text-align:right;">2293,8</td><td style="text-align:right;">246×</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td style="text-align:right;">45</td><td style="text-align:right;">9,85</td><td style="text-align:right;">51</td><td style="text-align:right;">2064,9</td><td style="text-align:right;">210×</td></tr>
+</tbody></table>
+
+
+<h2>7 Discussão: limitações e compromissos</h2>
+
+<h3>7.1 Frank-Wolfe: iteração barata, convergência lenta</h3>
+
+<p>A teoria promete erro O(1/<em>k</em>), e foi o que se mediu: retas de inclinação entre −0,99 e −1,12 nas cargas 0,5 e 0,7 (ajuste para <em>k</em> ≥ 100). A teoria, porém, esconde uma constante que depende da curvatura do objetivo, e a curvatura do atraso de Kleinrock cresce com (1 − <em>u</em>)⁻³. Na prática isso significa que o número de iterações para chegar ao erro de 10⁻³ foi multiplicado por um fator entre 10 e 66 quando a carga passou de 0,5 para 0,9, e que em duas das nove instâncias 20.000 iterações não bastaram para a folga de 10⁻⁴. O método é pouco indicado justamente no regime em que otimizar o roteamento mais importa, o da rede congestionada.</p>
+
+<p>Em compensação, sua iteração é a que menos cresce com o tamanho da rede (três vezes, para 24 vezes mais variáveis), não exige resolver sistemas lineares, mantém todos os iterados viáveis e entrega a cada passo um limite inferior. Quando basta uma solução com 1% ou 0,1% de erro em uma rede grande e pouco carregada, ele foi o mais rápido dos métodos testados. As variantes que atacam o ziguezague, como as direções conjugadas de Mitradjieva e Lindberg (2013) e os passos de afastamento revistos por Bomze, Rinaldi e Zeffiro (2021), não foram implementadas e são a extensão natural deste trabalho.</p>
+
+<h3>7.2 SUMT: poucas iterações, álgebra linear cara e delicada</h3>
+
+<p>O SUMT confirmou a previsão teórica mais forte deste estudo: a folga certificada acompanhou a cota Φ − Φ* ≤ μ <em>n<sub>x</sub></em>, caindo dez vezes a cada redução de μ (Tabela 9), e o número de iterações ficou entre 42 e 76 qualquer que fosse a rede ou a carga. Três ressalvas limitam esse resultado.</p>
+
+<p><strong>O desempenho vem da estrutura, não do método em si.</strong> Com um sistema linear genérico, a mesma iteração custa de 6 a 260 vezes mais (Tabela 10), e o Ipopt, que usa fatoração esparsa de uso geral, gasta por iteração de 5 a 16 vezes o tempo da nossa eliminação por destino (o menor desses fatores, o da Abilene, inclui o custo fixo de partida do processo). A vantagem do SUMT sobre o Ipopt, que tem um algoritmo mais sofisticado e faz menos iterações, é a de um código escrito para um único problema sobre um solver de propósito geral.</p>
+
+<p><strong>O custo por iteração cresce depressa.</strong> Da Abilene para a Germany50 a iteração do SUMT ficou 20 vezes mais cara, e a do Frank-Wolfe, três. A eliminação resolve |<em>T</em>| sistemas de ordem <em>n</em> e um sistema denso de ordem <em>m</em>; com três tamanhos de rede não se pode afirmar uma lei de crescimento, mas a tendência indica que, em redes maiores, o ponto em que o SUMT ultrapassa o Frank-Wolfe se desloca para precisões cada vez mais altas, como já se vê na Tabela 3.</p>
+
+<p><strong>A precisão tem um piso.</strong> A barreira torna o sistema de Newton mal condicionado quando μ tende a zero (Wright, 1998). Mesmo com refinamento iterativo, a eliminação estruturada parou de melhorar entre 10⁻⁹ e 10⁻¹⁰ nas instâncias mais carregadas, e o método precisou de uma guarda explícita para reconhecer esse limite em vez de devolver um resultado com precisão ilusória. A alternativa numericamente estável existe, mas custa de 6 a 260 vezes mais por iteração.</p>
+
+<p>Há ainda um custo que as tabelas de (PNL) não mostram: o SUMT exige um ponto inicial estritamente interior, que obtivemos resolvendo (PL1). Na Germany50, o nosso Simplex levou 3,2 s nesse problema, de sete a oito vezes o tempo do próprio SUMT; com o HiGHS, 0,05 s.</p>
+
+<h3>7.3 Simplex: a distância entre o algoritmo do livro e um solver</h3>
+
+<p>O Simplex implementado chega ao mesmo ótimo dos solvers nos doze problemas, mas mostrou com clareza o que separa a descrição teórica do método de um código utilizável. A salvaguarda contra ciclagem que implementamos, a regra de Dantzig com recurso temporário à de Bland, não bastou: na Germany50, sem perturbação, o método fez 100.000 pivôs na Fase 1 sem sair de um vértice degenerado, 36.789 deles sob a regra de Bland. Como o código volta à regra de Dantzig assim que há progresso, a garantia de terminação finita de Bland nem se aplica estritamente a esse esquema híbrido. O que resolveu foi a perturbação do lado direito, um recurso numérico e não teórico. Também faltam à nossa versão o pré-processamento, o Simplex dual e as regras de precificação mais elaboradas dos solvers industriais (Harris, 1973; Huangfu; Hall, 2018): a Fase 1 com variáveis artificiais consome de 50% a 93% das iterações, e na Germany50 fazemos até nove vezes mais iterações que o HiGHS. Somado a um custo por iteração de 4 a 35 vezes maior, em parte por ser um laço em Python, isso leva a tempos de 9 a 60 vezes os do HiGHS na rede maior.</p>
+
+<h3>7.4 Modelo linear ou não linear</h3>
+
+<p>O (PL1) é o modelo mais simples e o que os solvers resolvem mais depressa, mas otimiza outra coisa: sua solução teve atraso de 1,6 a 4,6 vezes o ótimo. Para quem quer minimizar atraso, ele serve como teste de viabilidade e ponto de partida, não como resposta. O (PL2) aproxima o problema certo e entrega, de um só PL, uma solução e um limite inferior; com 8 tangentes o erro é de poucos por cento e, com 32, de décimos de por cento.</p>
+
+<p>O compromisso está no tamanho. Cada tangente acrescenta uma restrição por arco, e o Simplex sente: na Germany50 o HiGHS levou de 0,8 a 1,7 s para resolver o (PL2), conforme <em>K</em>, enquanto o SUMT resolveu o problema não linear exato em 0,4 s, com erro abaixo de 10⁻⁸. Mesmo o Gurobi, o mais rápido dos solvers nesse problema, levou de 0,3 a 0,5 s com <em>K</em> = 8, tempo equivalente ao do SUMT, para uma solução de 3% a 4% acima do ótimo. Na Abilene ocorre o inverso (4 a 8 ms para o PL, cerca de 30 ms para o SUMT). A linearização, portanto, não é automaticamente o caminho mais barato; sua vantagem real é dispensar um algoritmo sob medida, pois qualquer solver de PL resolve o modelo.</p>
+
+<h3>7.5 Ameaças à validade</h3>
+
+<ul>
+<li><strong>Implementação.</strong> Nossos algoritmos estão em Python com NumPy e SciPy, e os solvers são código compilado. As comparações de tempo entre uns e outros misturam algoritmo e implementação; as contagens de iterações e as medidas de precisão não têm esse viés. Dentro dos nossos códigos a comparação também não é perfeitamente equilibrada: os caminhos mínimos do Frank-Wolfe e as fatorações do SUMT rodam em rotinas compiladas, e o laço de pivôs do Simplex, não.</li>
+<li><strong>Medição de tempo.</strong> Para os solvers externos o tempo inclui a partida do processo e a leitura do problema, o que os penaliza nas instâncias pequenas. Além disso, experimentos de redes diferentes rodaram ao mesmo tempo na mesma máquina, em núcleos distintos, e os tempos podem carregar alguma interferência que não medimos.</li>
+<li><strong>Instâncias.</strong> São três redes, de 12 a 50 nós, adaptadas de instâncias de projeto de redes por convenções nossas de capacidade e de escala das demandas. As tendências de crescimento observadas não são leis assintóticas.</li>
+<li><strong>Solvers.</strong> No modelo não linear a única referência externa é o Ipopt; o Knitro, que permitiria confrontá-lo com um solver comercial, não fazia parte da licença acadêmica do AMPL de que dispúnhamos.</li>
+<li><strong>Modelo.</strong> A fórmula de Kleinrock supõe filas M/M/1 independentes. Ela vale aqui como função de congestionamento convexa e clássica, não como previsão fiel do atraso de uma rede real.</li>
+</ul>
+
+<h2>8 Conclusão</h2>
+
+<p>Modelamos o roteamento de mínimo atraso como um problema convexo de fluxo multiproduto, provamos que todo ótimo local é global e que os fluxos ótimos por arco são únicos, e comparamos três algoritmos implementados por nós com solvers estabelecidos em nove instâncias não lineares e doze lineares derivadas da SNDlib.</p>
+
+<p>No modelo não linear, o SUMT com eliminação estruturada foi o mais rápido e o mais preciso em todas as instâncias: de 0,03 a 0,45 s para erro relativo abaixo de 10⁻⁸, contra 0,04 a 4,8 s do Ipopt. O Frank-Wolfe confirmou a taxa O(1/<em>k</em>) e só foi competitivo em precisão baixa, na rede maior e com carga moderada; sob carga alta chegou a esgotar 20.000 iterações sem atingir 10⁻⁴. Nos modelos lineares, o Simplex próprio obteve os mesmos ótimos de HiGHS, Gurobi e CPLEX, com diferença de 10⁻¹⁵, mas foi de 6 a 60 vezes mais lento que o HiGHS, e até 96 vezes mais lento que o Gurobi na rede maior, e só resolveu os problemas maiores depois de receber uma perturbação contra a degenerescência. Quanto aos modelos, minimizar a utilização máxima produz roteamentos com atraso de 64% a 360% acima do ótimo, e a aproximação por tangentes reduz essa perda a poucos por cento com oito tangentes.</p>
+
+<p>A lição comum aos três algoritmos é que a garantia teórica não bastou em nenhum deles. A taxa do Frank-Wolfe esconde uma constante que explode com o congestionamento; a cota exata do SUMT esbarra no condicionamento numérico; a terminação finita do Simplex não impede que ele fique parado. Em cada caso, o que tornou o método utilizável foi um cuidado de implementação: a busca linear protegida, o refinamento iterativo, a perturbação. E em cada caso o certificado de otimalidade, calculado à parte, foi o que permitiu distinguir uma solução precisa de uma que apenas parecia precisa, inclusive em um solver consagrado.</p>
+
+<p>Como trabalhos futuros, ficam as variantes aceleradas do Frank-Wolfe, um método de pontos interiores primal-dual que aproveite a mesma eliminação por destino, a avaliação em redes maiores da SNDlib e a repetição do benchmark não linear com solvers comerciais.</p>
+
+<h2>Referências</h2>
+
+<p>AMIN, R.; ROJAS, E.; AQDUS, A.; RAMZAN, S.; CASILLAS-PEREZ, D.; ARCO, J. M. A survey on machine learning techniques for routing optimization in SDN. <em>IEEE Access</em>, v. 9, p. 104582-104611, 2021. DOI: 10.1109/ACCESS.2021.3099092.</p>
+
+<p>BERTSEKAS, D.; GAFNI, E.; GALLAGER, R. Second derivative algorithms for minimum delay distributed routing in networks. <em>IEEE Transactions on Communications</em>, v. 32, n. 8, p. 911-919, 1984. DOI: 10.1109/TCOM.1984.1096159.</p>
+
+<p>BLAND, R. G. New finite pivoting rules for the simplex method. <em>Mathematics of Operations Research</em>, v. 2, n. 2, p. 103-107, 1977. DOI: 10.1287/moor.2.2.103.</p>
+
+<p>BOMZE, I. M.; RINALDI, F.; ZEFFIRO, D. Frank–Wolfe and friends: a journey into projection-free first-order optimization methods. <em>4OR</em>, v. 19, n. 3, p. 313-345, 2021. DOI: 10.1007/s10288-021-00493-y.</p>
+
+<p>CANTOR, D. G.; GERLA, M. Optimal routing in a packet-switched computer network. <em>IEEE Transactions on Computers</em>, v. C-23, n. 10, p. 1062-1069, 1974. DOI: 10.1109/T-C.1974.223806.</p>
+
+<p>FIACCO, A. V.; McCORMICK, G. P. The sequential unconstrained minimization technique for nonlinear programing, a primal-dual method. <em>Management Science</em>, v. 10, n. 2, p. 360-366, 1964. DOI: 10.1287/mnsc.10.2.360.</p>
+
+<p>FORTZ, B.; THORUP, M. Internet traffic engineering by optimizing OSPF weights. <em>In</em>: IEEE INFOCOM 2000, Tel Aviv. <em>Proceedings</em> [...]. IEEE, 2000. v. 2, p. 519-528. DOI: 10.1109/INFCOM.2000.832225.</p>
+
+<p>FOURER, R.; GAY, D. M.; KERNIGHAN, B. W. A modeling language for mathematical programming. <em>Management Science</em>, v. 36, n. 5, p. 519-554, 1990. DOI: 10.1287/mnsc.36.5.519.</p>
+
+<p>FRANK, M.; WOLFE, P. An algorithm for quadratic programming. <em>Naval Research Logistics Quarterly</em>, v. 3, n. 1-2, p. 95-110, 1956. DOI: 10.1002/nav.3800030109.</p>
+
+<p>FRATTA, L.; GERLA, M.; KLEINROCK, L. The flow deviation method: an approach to store-and-forward communication network design. <em>Networks</em>, v. 3, n. 2, p. 97-133, 1973. DOI: 10.1002/net.3230030202.</p>
+
+<p>GALLAGER, R. A minimum delay routing algorithm using distributed computation. <em>IEEE Transactions on Communications</em>, v. 25, n. 1, p. 73-85, 1977. DOI: 10.1109/TCOM.1977.1093711.</p>
+
+<p>GONDZIO, J. Interior point methods 25 years later. <em>European Journal of Operational Research</em>, v. 218, n. 3, p. 587-601, 2012. DOI: 10.1016/j.ejor.2011.09.017.</p>
+
+<p>GONDZIO, J. Interior point methods in the year 2025. <em>EURO Journal on Computational Optimization</em>, v. 13, art. 100105, 2025. DOI: 10.1016/j.ejco.2025.100105.</p>
+
+<p>HARRIS, P. M. J. Pivot selection methods of the Devex LP code. <em>Mathematical Programming</em>, v. 5, n. 1, p. 1-28, 1973. DOI: 10.1007/BF01580108.</p>
+
+<p>HART, W. E.; WATSON, J.-P.; WOODRUFF, D. L. Pyomo: modeling and solving mathematical programs in Python. <em>Mathematical Programming Computation</em>, v. 3, n. 3, p. 219-260, 2011. DOI: 10.1007/s12532-011-0026-8.</p>
+
+<p>HUANGFU, Q.; HALL, J. A. J. Parallelizing the dual revised simplex method. <em>Mathematical Programming Computation</em>, v. 10, n. 1, p. 119-142, 2018. DOI: 10.1007/s12532-017-0130-5.</p>
+
+<p>MITRADJIEVA, M.; LINDBERG, P. O. The stiff is moving: conjugate direction Frank-Wolfe methods with applications to traffic assignment. <em>Transportation Science</em>, v. 47, n. 2, p. 280-293, 2013. DOI: 10.1287/trsc.1120.0409.</p>
+
+<p>ORLOWSKI, S.; WESSÄLY, R.; PIÓRO, M.; TOMASZEWSKI, A. SNDlib 1.0: Survivable Network Design Library. <em>Networks</em>, v. 55, n. 3, p. 276-286, 2010. DOI: 10.1002/net.20371.</p>
+
+<p>POKUTTA, S. The Frank-Wolfe algorithm: a short introduction. <em>Jahresbericht der Deutschen Mathematiker-Vereinigung</em>, v. 126, n. 1, p. 3-35, 2024. DOI: 10.1365/s13291-023-00275-x.</p>
+
+<p>SALIMIFARD, K.; BIGHARAZ, S. The multicommodity network flow problem: state of the art classification, applications, and solution methods. <em>Operational Research</em>, v. 22, n. 1, p. 1-47, 2022. DOI: 10.1007/s12351-020-00564-8.</p>
+
+<p>WÄCHTER, A.; BIEGLER, L. T. On the implementation of an interior-point filter line-search algorithm for large-scale nonlinear programming. <em>Mathematical Programming</em>, v. 106, n. 1, p. 25-57, 2006. DOI: 10.1007/s10107-004-0559-y.</p>
+
+<p>WRIGHT, M. H. Ill-conditioning and computational error in interior methods for nonlinear programming. <em>SIAM Journal on Optimization</em>, v. 9, n. 1, p. 84-111, 1998. DOI: 10.1137/S1052623497322279.</p>
+
+<p>WU, D.; CUI, L. A comprehensive survey on segment routing traffic engineering. <em>Digital Communications and Networks</em>, v. 9, n. 4, p. 990-1008, 2023. DOI: 10.1016/j.dcan.2022.02.006.</p>
+
+<p>XIAO, Y.; LIU, J.; WU, J.; ANSARI, N. Leveraging deep reinforcement learning for traffic engineering: a survey. <em>IEEE Communications Surveys &amp; Tutorials</em>, v. 23, n. 4, p. 2064-2097, 2021. DOI: 10.1109/COMST.2021.3102580.</p>
+
+<p style="font-size:0.9em;"><strong>Nota.</strong> São levantamentos ou revisões (<em>surveys</em>) dos últimos cinco anos: Salimifard e Bigharaz (2022), Wu e Cui (2023), Pokutta (2024) e Gondzio (2025). Também são levantamentos Amin <em>et al.</em> (2021), Bomze, Rinaldi e Zeffiro (2021) e Xiao <em>et al.</em> (2021).</p>
+
+<h2>Apêndice A. Reprodutibilidade</h2>
+
+<p>O código, os dados e os resultados brutos estão no arquivo <code>trabalho-otimizacao-roteamento-minimo-atraso-2026-12-13.zip</code>, anexado a esta entrega, e no repositório público <a href="https://github.com/piique/roteamento-minimo-atraso">github.com/piique/roteamento-minimo-atraso</a>, organizados assim:</p>
+
+<ul>
+<li><code>dados/sndlib/</code>: os três arquivos da SNDlib, sem alteração, com as convenções de leitura documentadas;</li>
+<li><code>codigo/rede.py</code>, <code>modelo.py</code>: leitura das instâncias, função objetivo, certificados e montagem dos modelos lineares;</li>
+<li><code>codigo/frank_wolfe.py</code>, <code>sumt.py</code>, <code>simplex.py</code>: os três algoritmos implementados;</li>
+<li><code>codigo/ampl/roteamento.mod</code>, <code>solvers_ampl.py</code>: modelo AMPL com os três problemas e as chamadas aos solvers;</li>
+<li><code>codigo/experimentos.py</code>, <code>experimentos_ipopt.py</code>, <code>experimentos_ampl.py</code>, <code>exp_ablacoes.py</code>, <code>ambiente.py</code>: execução dos experimentos e registro do ambiente;</li>
+<li><code>codigo/tabelas.py</code>, <code>figuras.py</code>: geração de todas as tabelas e figuras deste artigo a partir dos resultados brutos;</li>
+<li><code>resultados/brutos/</code>: para cada rede, <code>&lt;rede&gt;.json</code> (algoritmos próprios e HiGHS), <code>&lt;rede&gt;_ipopt.json</code> e <code>&lt;rede&gt;_ampl.json</code>, com os tempos de cada repetição, além de <code>ablacoes.json</code>;</li>
+<li><code>resultados/historicos/</code>: uma linha por iteração, com objetivo e tempo de CPU, mais a folga e o limite inferior (Frank-Wolfe) ou μ, a cota e o decremento de Newton (SUMT);</li>
+<li><code>resultados/tabelas/</code> e <code>resultados/figuras/</code>: tabelas (CSV, Markdown e HTML) e figuras deste artigo; <code>resultados/ambiente.json</code>: processador e versões das bibliotecas e solvers;</li>
+<li><code>artigo/</code> e <code>apresentacao/</code>: este artigo em PDF e em HTML, e a apresentação do trabalho, em HTML interativo (abre no navegador, sem instalação) e em PDF.</li>
+</ul>
+
+<p>Os algoritmos são determinísticos e não usam sementes aleatórias; uma nova execução reproduz os mesmos valores de objetivo e números de iterações, e apenas os tempos variam. Para repetir tudo: instalar as bibliotecas de <code>requirements.txt</code> e, na pasta <code>codigo</code>, executar <code>experimentos.py</code>, <code>experimentos_ipopt.py</code> e <code>experimentos_ampl.py</code> para cada rede (<code>abilene</code>, <code>geant</code>, <code>germany50</code>), depois <code>exp_ablacoes.py</code>, <code>tabelas.py</code>, <code>figuras.py</code> e <code>ambiente.py</code>. Apenas o <code>experimentos_ampl.py</code> exige uma licença do AMPL (usamos a acadêmica); sem ela, os demais reproduzem todas as tabelas, exceto a Tabela 5 e a coluna do AMPL na Tabela 8.</p>
+
+<h2>Apêndice B. Aproximação por tangentes para cada <em>K</em></h2>
+
+<p style="text-align:center;font-size:0.9em;"><strong>Tabela 11.</strong> (PL2) resolvido pelo HiGHS (SciPy) para <em>K</em> = 4, 8, 16 e 32, uma execução por linha. Folga do limite inferior e excesso da solução em relação a Φ*, como na Tabela 7.</p>
+<table border="1" cellpadding="5" style="border-collapse:collapse;font-size:0.9em;margin-left:auto;margin-right:auto;">
+<thead><tr>
+<th style="background:#eeeeee;">Rede</th>
+<th style="background:#eeeeee;">ρ</th>
+<th style="background:#eeeeee;">K</th>
+<th style="background:#eeeeee;">Linhas do PL</th>
+<th style="background:#eeeeee;">Folga do limite inferior</th>
+<th style="background:#eeeeee;">Excesso da solução</th>
+<th style="background:#eeeeee;">Iterações (HiGHS)</th>
+<th style="background:#eeeeee;">Tempo (s)</th>
+</tr></thead><tbody>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td style="text-align:right;">4</td><td style="text-align:right;">312</td><td style="text-align:right;">41,4%</td><td style="text-align:right;">15,5%</td><td style="text-align:right;">282</td><td style="text-align:right;">0,0041</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td style="text-align:right;">8</td><td style="text-align:right;">432</td><td style="text-align:right;">15,2%</td><td style="text-align:right;">3,0%</td><td style="text-align:right;">262</td><td style="text-align:right;">0,0042</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td style="text-align:right;">16</td><td style="text-align:right;">672</td><td style="text-align:right;">3,1%</td><td style="text-align:right;">0,41%</td><td style="text-align:right;">287</td><td style="text-align:right;">0,0053</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,5</td><td style="text-align:right;">32</td><td style="text-align:right;">1.152</td><td style="text-align:right;">0,74%</td><td style="text-align:right;">0,21%</td><td style="text-align:right;">308</td><td style="text-align:right;">0,0075</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td style="text-align:right;">4</td><td style="text-align:right;">312</td><td style="text-align:right;">43,3%</td><td style="text-align:right;">8,1%</td><td style="text-align:right;">289</td><td style="text-align:right;">0,0042</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td style="text-align:right;">8</td><td style="text-align:right;">432</td><td style="text-align:right;">8,8%</td><td style="text-align:right;">1,6%</td><td style="text-align:right;">278</td><td style="text-align:right;">0,0047</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td style="text-align:right;">16</td><td style="text-align:right;">672</td><td style="text-align:right;">1,9%</td><td style="text-align:right;">0,36%</td><td style="text-align:right;">287</td><td style="text-align:right;">0,0053</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,7</td><td style="text-align:right;">32</td><td style="text-align:right;">1.152</td><td style="text-align:right;">0,56%</td><td style="text-align:right;">0,05%</td><td style="text-align:right;">297</td><td style="text-align:right;">0,0070</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td style="text-align:right;">4</td><td style="text-align:right;">312</td><td style="text-align:right;">33,7%</td><td style="text-align:right;">11,5%</td><td style="text-align:right;">263</td><td style="text-align:right;">0,0040</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td style="text-align:right;">8</td><td style="text-align:right;">432</td><td style="text-align:right;">7,8%</td><td style="text-align:right;">1,3%</td><td style="text-align:right;">265</td><td style="text-align:right;">0,0044</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td style="text-align:right;">16</td><td style="text-align:right;">672</td><td style="text-align:right;">2,1%</td><td style="text-align:right;">0,26%</td><td style="text-align:right;">307</td><td style="text-align:right;">0,0057</td></tr>
+<tr><td>Abilene</td><td style="text-align:right;">0,9</td><td style="text-align:right;">32</td><td style="text-align:right;">1.152</td><td style="text-align:right;">0,36%</td><td style="text-align:right;">0,13%</td><td style="text-align:right;">301</td><td style="text-align:right;">0,0071</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td style="text-align:right;">4</td><td style="text-align:right;">894</td><td style="text-align:right;">29,1%</td><td style="text-align:right;">17,0%</td><td style="text-align:right;">1.375</td><td style="text-align:right;">0,028</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td style="text-align:right;">8</td><td style="text-align:right;">1.182</td><td style="text-align:right;">14,7%</td><td style="text-align:right;">5,3%</td><td style="text-align:right;">1.392</td><td style="text-align:right;">0,032</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td style="text-align:right;">16</td><td style="text-align:right;">1.758</td><td style="text-align:right;">5,1%</td><td style="text-align:right;">1,1%</td><td style="text-align:right;">1.399</td><td style="text-align:right;">0,038</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,5</td><td style="text-align:right;">32</td><td style="text-align:right;">2.910</td><td style="text-align:right;">1,6%</td><td style="text-align:right;">0,26%</td><td style="text-align:right;">1.396</td><td style="text-align:right;">0,044</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td style="text-align:right;">4</td><td style="text-align:right;">894</td><td style="text-align:right;">27,0%</td><td style="text-align:right;">14,5%</td><td style="text-align:right;">1.430</td><td style="text-align:right;">0,030</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td style="text-align:right;">8</td><td style="text-align:right;">1.182</td><td style="text-align:right;">14,2%</td><td style="text-align:right;">4,6%</td><td style="text-align:right;">1.238</td><td style="text-align:right;">0,023</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td style="text-align:right;">16</td><td style="text-align:right;">1.758</td><td style="text-align:right;">3,4%</td><td style="text-align:right;">1,4%</td><td style="text-align:right;">1.325</td><td style="text-align:right;">0,034</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,7</td><td style="text-align:right;">32</td><td style="text-align:right;">2.910</td><td style="text-align:right;">0,98%</td><td style="text-align:right;">0,32%</td><td style="text-align:right;">1.501</td><td style="text-align:right;">0,056</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td style="text-align:right;">4</td><td style="text-align:right;">894</td><td style="text-align:right;">33,6%</td><td style="text-align:right;">15,1%</td><td style="text-align:right;">1.321</td><td style="text-align:right;">0,024</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td style="text-align:right;">8</td><td style="text-align:right;">1.182</td><td style="text-align:right;">12,0%</td><td style="text-align:right;">1,7%</td><td style="text-align:right;">1.358</td><td style="text-align:right;">0,032</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td style="text-align:right;">16</td><td style="text-align:right;">1.758</td><td style="text-align:right;">3,1%</td><td style="text-align:right;">0,19%</td><td style="text-align:right;">1.402</td><td style="text-align:right;">0,038</td></tr>
+<tr><td>GÉANT</td><td style="text-align:right;">0,9</td><td style="text-align:right;">32</td><td style="text-align:right;">2.910</td><td style="text-align:right;">0,76%</td><td style="text-align:right;">0,14%</td><td style="text-align:right;">1.401</td><td style="text-align:right;">0,046</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td style="text-align:right;">4</td><td style="text-align:right;">3.457</td><td style="text-align:right;">30,2%</td><td style="text-align:right;">17,0%</td><td style="text-align:right;">7.776</td><td style="text-align:right;">0,967</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td style="text-align:right;">8</td><td style="text-align:right;">4.161</td><td style="text-align:right;">18,8%</td><td style="text-align:right;">4,0%</td><td style="text-align:right;">8.855</td><td style="text-align:right;">1,21</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td style="text-align:right;">16</td><td style="text-align:right;">5.569</td><td style="text-align:right;">4,4%</td><td style="text-align:right;">1,3%</td><td style="text-align:right;">8.332</td><td style="text-align:right;">1,21</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,5</td><td style="text-align:right;">32</td><td style="text-align:right;">8.385</td><td style="text-align:right;">1,3%</td><td style="text-align:right;">0,27%</td><td style="text-align:right;">8.626</td><td style="text-align:right;">1,58</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td style="text-align:right;">4</td><td style="text-align:right;">3.457</td><td style="text-align:right;">38,5%</td><td style="text-align:right;">10,7%</td><td style="text-align:right;">7.283</td><td style="text-align:right;">0,804</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td style="text-align:right;">8</td><td style="text-align:right;">4.161</td><td style="text-align:right;">14,3%</td><td style="text-align:right;">3,9%</td><td style="text-align:right;">9.598</td><td style="text-align:right;">1,38</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td style="text-align:right;">16</td><td style="text-align:right;">5.569</td><td style="text-align:right;">3,1%</td><td style="text-align:right;">1,3%</td><td style="text-align:right;">8.727</td><td style="text-align:right;">1,29</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,7</td><td style="text-align:right;">32</td><td style="text-align:right;">8.385</td><td style="text-align:right;">0,83%</td><td style="text-align:right;">0,16%</td><td style="text-align:right;">8.651</td><td style="text-align:right;">1,55</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td style="text-align:right;">4</td><td style="text-align:right;">3.457</td><td style="text-align:right;">36,5%</td><td style="text-align:right;">16,4%</td><td style="text-align:right;">8.409</td><td style="text-align:right;">1,07</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td style="text-align:right;">8</td><td style="text-align:right;">4.161</td><td style="text-align:right;">10,6%</td><td style="text-align:right;">4,1%</td><td style="text-align:right;">9.515</td><td style="text-align:right;">1,35</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td style="text-align:right;">16</td><td style="text-align:right;">5.569</td><td style="text-align:right;">2,8%</td><td style="text-align:right;">0,70%</td><td style="text-align:right;">8.345</td><td style="text-align:right;">1,23</td></tr>
+<tr><td>Germany50</td><td style="text-align:right;">0,9</td><td style="text-align:right;">32</td><td style="text-align:right;">8.385</td><td style="text-align:right;">0,68%</td><td style="text-align:right;">0,16%</td><td style="text-align:right;">9.239</td><td style="text-align:right;">1,67</td></tr>
+</tbody></table>
+
+
+</body></html>

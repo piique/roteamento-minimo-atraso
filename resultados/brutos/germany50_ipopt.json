@@ -1,0 +1,189 @@
+{
+ "rede": "germany50",
+ "repeticoes": 10,
+ "cargas": {
+  "0.5": {
+   "pnl": {
+    "ipopt": {
+     "solver": "ipopt",
+     "versao": "3.14.20",
+     "solver_linear": "MUMPS",
+     "status": "optimal",
+     "objetivo": 37.250186998002896,
+     "iteracoes": 24,
+     "tempo_cpu": 3.6897320000000056,
+     "tempo_relogio": 3.762223088997416,
+     "tempos_cpu": [
+      3.721156,
+      3.707801,
+      3.7117170000000006,
+      3.706185,
+      3.7051630000000007,
+      3.690036,
+      3.7047819999999994,
+      3.707771999999999,
+      3.6872869999999978,
+      3.6897320000000056
+     ],
+     "tempo_cpu_media": 3.7031631000000003,
+     "tempo_cpu_desvio": 0.01085348792324346,
+     "tempo_cpu_min": 3.6872869999999978,
+     "tempo_cpu_max": 3.721156,
+     "tempo_relogio_media": 3.783274543900916,
+     "residuo_conservacao": 7.112366251504909e-17,
+     "x_min": 4.2749668277003516e-10,
+     "utilizacao_max": 0.5502004942290619,
+     "phi_da_solucao": 37.250186998002896,
+     "folga_fw_no_ponto": 1.901352821065405e-05,
+     "limite_inferior_fw_no_ponto": 37.250167984474686
+    },
+    "ipopt_limites_relaxados": {
+     "solver": "ipopt",
+     "versao": "3.14.20",
+     "solver_linear": "MUMPS",
+     "status": "optimal",
+     "objetivo": 37.25005887554633,
+     "iteracoes": 30,
+     "tempo_cpu": 4.5829070000000005,
+     "tempo_relogio": 4.655928851003409,
+     "tempos_cpu": [
+      4.5829070000000005
+     ],
+     "tempo_cpu_media": 4.5829070000000005,
+     "tempo_cpu_desvio": 0.0,
+     "tempo_cpu_min": 4.5829070000000005,
+     "tempo_cpu_max": 4.5829070000000005,
+     "tempo_relogio_media": 4.655928851003409,
+     "residuo_conservacao": 6.5513205785651e-17,
+     "x_min": -9.510307361091046e-09,
+     "utilizacao_max": 0.5502000837928638,
+     "phi_da_solucao": 37.25005887554633,
+     "folga_fw_no_ponto": -0.00010911042490946432,
+     "limite_inferior_fw_no_ponto": 37.25016798597124
+    }
+   }
+  },
+  "0.7": {
+   "pnl": {
+    "ipopt": {
+     "solver": "ipopt",
+     "versao": "3.14.20",
+     "solver_linear": "MUMPS",
+     "status": "optimal",
+     "objetivo": 64.22943093080096,
+     "iteracoes": 27,
+     "tempo_cpu": 4.16625,
+     "tempo_relogio": 4.240603656988242,
+     "tempos_cpu": [
+      4.147646999999997,
+      4.1187140000000015,
+      4.142849,
+      4.139345999999998,
+      4.138612999999999,
+      4.116104,
+      4.141080000000002,
+      4.133300000000002,
+      4.121763999999995,
+      4.16625
+     ],
+     "tempo_cpu_media": 4.1365666999999995,
+     "tempo_cpu_desvio": 0.015065975699863912,
+     "tempo_cpu_min": 4.116104,
+     "tempo_cpu_max": 4.16625,
+     "tempo_relogio_media": 4.218171801499556,
+     "residuo_conservacao": 7.979727989493313e-17,
+     "x_min": 1.9806763724242148e-10,
+     "utilizacao_max": 0.7087959201201096,
+     "phi_da_solucao": 64.22943093080096,
+     "folga_fw_no_ponto": 1.891874839132779e-05,
+     "limite_inferior_fw_no_ponto": 64.22941201205256
+    },
+    "ipopt_limites_relaxados": {
+     "solver": "ipopt",
+     "versao": "3.14.20",
+     "solver_linear": "MUMPS",
+     "status": "optimal",
+     "objetivo": 64.22926125081086,
+     "iteracoes": 34,
+     "tempo_cpu": 5.1991080000000025,
+     "tempo_relogio": 5.275451233988861,
+     "tempos_cpu": [
+      5.1991080000000025
+     ],
+     "tempo_cpu_media": 5.1991080000000025,
+     "tempo_cpu_desvio": 0.0,
+     "tempo_cpu_min": 5.1991080000000025,
+     "tempo_cpu_max": 5.1991080000000025,
+     "tempo_relogio_media": 5.275451233988861,
+     "residuo_conservacao": 6.938893903907228e-17,
+     "x_min": -9.790968308182439e-09,
+     "utilizacao_max": 0.7087956325467915,
+     "phi_da_solucao": 64.22926125081086,
+     "folga_fw_no_ponto": -0.00015076799471003266,
+     "limite_inferior_fw_no_ponto": 64.22941201880558
+    }
+   }
+  },
+  "0.9": {
+   "pnl": {
+    "ipopt": {
+     "solver": "ipopt",
+     "versao": "3.14.20",
+     "solver_linear": "MUMPS",
+     "status": "optimal",
+     "objetivo": 116.93798907087967,
+     "iteracoes": 32,
+     "tempo_cpu": 4.876057999999997,
+     "tempo_relogio": 4.949248427001294,
+     "tempos_cpu": [
+      4.858748000000004,
+      4.844825999999997,
+      4.814932999999998,
+      4.877163000000006,
+      4.821615999999992,
+      4.837787999999997,
+      4.810254999999998,
+      4.826582000000003,
+      4.825005000000003,
+      4.876057999999997
+     ],
+     "tempo_cpu_media": 4.8392973999999995,
+     "tempo_cpu_desvio": 0.02429445732032236,
+     "tempo_cpu_min": 4.810254999999998,
+     "tempo_cpu_max": 4.877163000000006,
+     "tempo_relogio_media": 4.916633929802629,
+     "residuo_conservacao": 1.1102230246251565e-16,
+     "x_min": 9.67208464422772e-11,
+     "utilizacao_max": 0.9009463636954467,
+     "phi_da_solucao": 116.9379890708797,
+     "folga_fw_no_ponto": 7.530733133531697e-05,
+     "limite_inferior_fw_no_ponto": 116.93791376354837
+    },
+    "ipopt_limites_relaxados": {
+     "solver": "ipopt",
+     "versao": "3.14.20",
+     "solver_linear": "MUMPS",
+     "status": "optimal",
+     "objetivo": 116.93765951992013,
+     "iteracoes": 41,
+     "tempo_cpu": 6.274503000000015,
+     "tempo_relogio": 6.3732205480046105,
+     "tempos_cpu": [
+      6.274503000000015
+     ],
+     "tempo_cpu_media": 6.274503000000015,
+     "tempo_cpu_desvio": 0.0,
+     "tempo_cpu_min": 6.274503000000015,
+     "tempo_cpu_max": 6.274503000000015,
+     "tempo_relogio_media": 6.3732205480046105,
+     "residuo_conservacao": 8.326672684688674e-17,
+     "x_min": -9.903278180461836e-09,
+     "utilizacao_max": 0.9009458591281608,
+     "phi_da_solucao": 116.9376595199201,
+     "folga_fw_no_ponto": -0.00025425143074242484,
+     "limite_inferior_fw_no_ponto": 116.93791377135085
+    }
+   }
+  }
+ }
+}

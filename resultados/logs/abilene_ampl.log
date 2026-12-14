@@ -1,0 +1,20 @@
+14:09:43 [abilene] PL1 highs: solved obj=60.41149193548387 it=177 t=0.011695899999999999
+14:09:44 [abilene] PL1 gurobi: solved obj=60.41149193548387 it=114 t=0.0149974
+14:09:44 [abilene] PL1 cplex: solved obj=60.41149193548388 it=89 t=0.0130141
+14:09:45 [abilene_rho0.5] PNL ipopt: solved obj=11.83824729516072 it=17 t=0.0404207 
+14:09:45 [abilene_rho0.5] PNL knitro: failure obj=27.858122397331616 it=None t=0.009912100000000002 
+14:09:45 [abilene_rho0.5] PL2 highs: solved obj=10.036814894652027 it=262 t=0.0134493
+14:09:46 [abilene_rho0.5] PL2 gurobi: solved obj=10.036814894652029 it=231 t=0.0166563
+14:09:46 [abilene_rho0.5] PL2 cplex: solved obj=10.036814894652025 it=230 t=0.015057499999999998
+14:09:47 [abilene_rho0.7] PNL ipopt: solved obj=22.59684077596248 it=18 t=0.041539 
+14:09:47 [abilene_rho0.7] PNL knitro: failure obj=53.166576275099764 it=None t=0.0099815 
+14:09:47 [abilene_rho0.7] PL2 highs: solved obj=20.60600835673121 it=272 t=0.0137145
+14:09:48 [abilene_rho0.7] PL2 gurobi: solved obj=20.606008356731202 it=295 t=0.0173532
+14:09:48 [abilene_rho0.7] PL2 cplex: solved obj=20.606008356731202 it=241 t=0.0155223
+14:09:49 [abilene_rho0.9] PNL ipopt: solved obj=53.09187651513347 it=23 t=0.05025110000000001 
+14:09:49 [abilene_rho0.9] PNL knitro: failure obj=164.9605841826309 it=None t=0.0099533 
+14:09:49 [abilene_rho0.9] PL2 highs: solved obj=48.96355382381268 it=287 t=0.0138012
+14:09:50 [abilene_rho0.9] PL2 gurobi: solved obj=48.96355382381271 it=280 t=0.0170304
+14:09:50 [abilene_rho0.9] PL2 cplex: solved obj=48.96355382381269 it=228 t=0.015378
+14:09:50 [abilene] AMPL concluído em 7s
+../.venv/bin/python experimentos_ampl.py abilene --reps 10  4,06s user 3,59s system 103% cpu 7,386 total

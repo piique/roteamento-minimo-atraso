@@ -1,0 +1,32 @@
+{
+ "cpu": "AMD Ryzen 7 5800X3D 8-Core Processor",
+ "sistema": "Linux 7.3.0-15-generic",
+ "python": "3.12.10",
+ "pacotes": {
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "matplotlib": "3.11.2",
+  "pandas": "3.1.2",
+  "pyomo": "6.11.0",
+  "amplpy": "0.18.2"
+ },
+ "modulos_ampl": {
+  "ampl_module_base": "20261111",
+  "ampl_module_highs": "20261126",
+  "ampl_module_gurobi": "20261119",
+  "ampl_module_cplex": "20261029",
+  "ampl_module_ipopt": "20261027",
+  "ampl_module_knitro": "20261029"
+ },
+ "highs_embutido_no_scipy": "1.12.0",
+ "solvers": {
+  "ampl": "option version 'AMPL Version 20261109 (Linux-7.0.0-1017-azure, 64-bit) Licensed to AMPL for Academics. Temporary license expires 20261224.",
+  "highs": "AMPL/HiGHS Optimizer [1.16.0] (Linux x86_64), driver(20261126), MP(20261029)",
+  "gurobi": "AMPL/Gurobi Optimizer [14.0.0] (Linux x86_64), driver(20261119), MP(20261029)",
+  "cplex": "AMPL/CPLEX Optimizer [22.2.0] (Linux x86_64), driver(20261029), MP(20261029)",
+  "ipopt": "Ipopt 3.14.20 (Linux x86_64), ASL(20260109)",
+  "knitro": "AMPL/Knitro 16.0.0 (Linux x86_64), driver(20261029), ASL2(20260107)"
+ },
+ "threads": "1 por processo (OMP_NUM_THREADS=OPENBLAS_NUM_THREADS=1; threads=1 nos solvers)",
+ "aleatoriedade": "nenhuma: todos os algoritmos são determinísticos; não há sementes"
+}

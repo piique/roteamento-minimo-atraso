@@ -1,0 +1,22 @@
+11:54:31 [germany50] PL1 2577x8625: Simplex próprio
+11:55:03 [germany50] PL1: HiGHS
+11:55:03 [germany50] PL1 alfa0=3.2375000000 (HiGHS 3.2375000000)
+11:55:03 [germany50_rho0.5] referência (SUMT, LU esparsa do KKT, tol=1e-10)
+11:57:03 [germany50_rho0.5] Phi_ref=37.250168290388 (convergiu, 119.5s)
+11:57:10 [germany50_rho0.5] FW convergiu it=782 erro=6.23e-05 t=0.75s
+11:57:14 [germany50_rho0.5] SUMT convergiu it=42 erro=5.75e-09 t=0.394s
+11:57:14 [germany50_rho0.5] PL2 K=8 4161x8976: Simplex próprio
+11:59:18 [germany50_rho0.5] PL2 próprio it=20640 t=11.05s obj=30.258498958 | HiGHS 30.258498958
+11:59:28 [germany50_rho0.7] referência (SUMT, LU esparsa do KKT, tol=1e-10)
+12:01:34 [germany50_rho0.7] Phi_ref=64.229412409175 (convergiu, 126.2s)
+12:01:50 [germany50_rho0.7] FW convergiu it=1649 erro=6.30e-05 t=1.59s
+12:01:55 [germany50_rho0.7] SUMT convergiu it=48 erro=5.09e-09 t=0.448s
+12:01:55 [germany50_rho0.7] PL2 K=8 4161x8976: Simplex próprio
+12:06:20 [germany50_rho0.7] PL2 próprio it=43416 t=24.95s obj=55.040677808 | HiGHS 55.040677808
+12:06:30 [germany50_rho0.9] referência (SUMT, LU esparsa do KKT, tol=1e-10)
+12:08:15 [germany50_rho0.9] Phi_ref=116.937916613706 (convergiu, 105.3s)
+12:08:53 [germany50_rho0.9] FW convergiu it=3967 erro=6.72e-05 t=3.83s
+12:08:58 [germany50_rho0.9] SUMT convergiu it=45 erro=7.30e-09 t=0.443s
+12:08:58 [germany50_rho0.9] PL2 K=8 4161x8976: Simplex próprio
+12:17:29 [germany50_rho0.9] PL2 próprio it=85049 t=49.59s obj=104.498116474 | HiGHS 104.498116474
+12:17:39 [germany50] concluído em 1389s

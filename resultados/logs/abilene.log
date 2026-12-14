@@ -1,0 +1,22 @@
+12:18:33 [abilene] PL1 162x361: Simplex próprio
+12:18:33 [abilene] PL1: HiGHS
+12:18:33 [abilene] PL1 alfa0=60.4114919355 (HiGHS 60.4114919355)
+12:18:33 [abilene_rho0.5] referência (SUMT, LU esparsa do KKT, tol=1e-10)
+12:18:33 [abilene_rho0.5] Phi_ref=11.838246744029 (convergiu, 0.3s)
+12:18:50 [abilene_rho0.5] FW convergiu it=5180 erro=6.64e-05 t=1.70s
+12:18:51 [abilene_rho0.5] SUMT convergiu it=69 erro=1.40e-09 t=0.028s
+12:18:51 [abilene_rho0.5] PL2 K=8 432x420: Simplex próprio
+12:18:51 [abilene_rho0.5] PL2 próprio it=311 t=0.04s obj=10.036814895 | HiGHS 10.036814895
+12:18:51 [abilene_rho0.7] referência (SUMT, LU esparsa do KKT, tol=1e-10)
+12:18:52 [abilene_rho0.7] Phi_ref=22.596839827367 (convergiu, 0.3s)
+12:19:51 [abilene_rho0.7] FW convergiu it=18188 erro=6.84e-05 t=5.92s
+12:19:51 [abilene_rho0.7] SUMT convergiu it=73 erro=1.36e-09 t=0.033s
+12:19:51 [abilene_rho0.7] PL2 K=8 432x420: Simplex próprio
+12:19:52 [abilene_rho0.7] PL2 próprio it=363 t=0.05s obj=20.606008357 | HiGHS 20.606008357
+12:19:52 [abilene_rho0.9] referência (SUMT, LU esparsa do KKT, tol=1e-10)
+12:19:52 [abilene_rho0.9] Phi_ref=53.091868216373 (convergiu, 0.3s)
+12:20:57 [abilene_rho0.9] FW max_iter it=20000 erro=6.05e-04 t=6.44s
+12:20:57 [abilene_rho0.9] SUMT convergiu it=76 erro=1.76e-09 t=0.037s
+12:20:57 [abilene_rho0.9] PL2 K=8 432x420: Simplex próprio
+12:20:57 [abilene_rho0.9] PL2 próprio it=373 t=0.05s obj=48.963553824 | HiGHS 48.963553824
+12:20:58 [abilene] concluído em 145s
